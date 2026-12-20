@@ -23,6 +23,15 @@ from langrank.analysis.normalization import (
     get_normalization_method,
     rank_percentile_score,
 )
+from langrank.analysis.selection import (
+    ReferencePeriod,
+    SnapshotTarget,
+    SnapshotTargetKind,
+    latest_dates_disagree,
+    parse_snapshot_target,
+    rows_at_period,
+    select_reference_period,
+)
 
 __all__ = [
     "NORMALIZATION_METHODS",
@@ -35,8 +44,15 @@ __all__ = [
     "NormalizedPoint",
     "PopulationSource",
     "RankPercentile",
+    "ReferencePeriod",
+    "SnapshotTarget",
+    "SnapshotTargetKind",
     "ZScore",
     "get_normalization_method",
+    "latest_dates_disagree",
+    "parse_snapshot_target",
+    "rows_at_period",
+    "select_reference_period",
     "parse_int_map",
     "parse_metric_map",
     "rank_percentile_score",
