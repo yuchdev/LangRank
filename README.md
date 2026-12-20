@@ -19,6 +19,20 @@ Future sources do **not** measure the same thing, so their scores should not be 
 - IEEE Spectrum (`ieee-spectrum`) → composite weighted index (profiles: spectrum / jobs / trending)
 - JetBrains → survey-reported usage
 
+### Comparing across ratings
+
+Cross-rating commands never put raw values from different ratings on one axis.
+`langrank plot compare` converts each rating's rank to a derived `rank_percentile` score
+(1.0 = best within that rating's ranked population), labels it as derived, and never stores it:
+
+```bash
+uv run langrank plot compare --language python --ratings tiobe,pypl,redmonk --years 10 \
+    --output compare.png
+```
+
+See [docs/cross-rating-analysis.md](/docs/cross-rating-analysis.md) for how the ranked
+population `n` is determined, and for the top-N caveat.
+
 ## Installation
 
 ```bash

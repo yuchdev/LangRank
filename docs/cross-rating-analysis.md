@@ -1,0 +1,167 @@
+# Cross-Rating Analysis
+
+LangRank stores each rating on its own terms: TIOBE measures search visibility, PYPL
+tutorial-search interest, RedMonk GitHub + Stack Overflow activity, the Stack Overflow survey
+self-reported usage (see the [README](/README.md#important-methodological-warning)). This page
+documents the commands that look **across** ratings, and the rules that keep their output
+honest:
+
+- `langrank plot compare`: one language across several ratings, on a normalized axis.
+
+Every value these commands produce from more than one rating is **derived**. It is computed when
+you run the command and never written to SQLite, it carries `is_derived = true` and a
+`derivation_method` label, and it is never presented as source data.
+
+## Why raw values are never shared on one axis
+
+A TIOBE rating of 8 % and a PYPL share of 8 % are not the same quantity, and rank 5 in a
+top-20 list is not the same position as rank 5 in a top-50 list. Plotting raw values from
+different ratings on one axis would suggest a comparability that does not exist (see
+[ADR 0004](/docs/adr/0004-ratings-are-not-comparable-by-default.md)). LangRank therefore:
+
+- refuses `plot compare --normalize none` (exit code 2);
+- makes the legacy `langrank plot` refuse rows that span more than one rating, and point you
+  to `plot compare`;
+- converts every compared value to an explicitly derived score first.
+
+## rank_percentile
+
+The default and first normalization method. For a language at rank `r` among `n` ranked
+languages in one rating and one period:
+
+```
+score = 1 - (r - 1) / max(n - 1, 1)
+```
+
+| r  | n  | score |
+|----|----|-------|
+| 1  | 20 | 1.0   |
+| 20 | 20 | 0.0   |
+| 3  | 5  | 0.5   |
+| 1  | 1  | 1.0   |
+
+- 1.0 is the best position in that rating's population and 0.0 the worst.
+- **Ties** (common in RedMonk) get equal scores. There is no tie-breaking.
+- **Absent languages** produce no point, which shows as a gap. They are never scored `0.0`.
+- `n` is resolved once per `(rating, metric, period)`, from **every** stored row of that period,
+  not only from the languages you asked about. Asking for one language or ten yields the same
+  scores.
+
+Each point's label records how it was computed, for example
+`rank_percentile[n=20;n_source=list_size]`. If the source row was already derived by the
+provider, its own derivation is chained on: `...<-<provider derivation>`.
+
+### Value methods: minmax and zscore
+
+For value metrics (shares, percentages) two further methods are available. They are additive
+and do not replace `rank_percentile`.
+
+- `minmax`: `(v - min) / (max - min)` per period. A period whose values are all equal is
+  excluded (`zero range`) and is not scored 0.5.
+- `zscore`: `(v - mean) / population stddev` per period. The score is unbounded, and a
+  zero-variance period is excluded.
+
+Both use only the **stored rows** of each period, which are the tracked subset and not the
+source's full list. They say so in the label (`minmax[population=stored_rows;k=5]`) and in a
+warning. Metrics declared `higher_is_better = false` are negated first
+(`orientation=inverted` in the label). `--metric-map` chooses the value metric when a rating has
+several. Otherwise the provider's default metric is used if it is not a rank.
+
+## How n is determined
+
+`n` is the ranked population of a rating in one period. The first rule that applies wins, and
+the rule used is recorded as `population_source` (`n_source` in labels):
+
+| Precedence | `population_source` | Rule                                                                                                                      |
+|------------|---------------------|---------------------------------------------------------------------------------------------------------------------------|
+| 1          | `common_top_n`      | `--common-top N` was given: `n = N` for every rating. Rows ranked worse than `N` are excluded and reported, not scored 0. |
+| 2          | `override`          | `--rank-population rating=N` was given for this rating.                                                                   |
+| 3          | `list_size`         | Every stored row of the period carries the same integer `metadata_json["list_size"]`, the full published list length.    |
+| 4          | `max_rank`          | Fallback: the largest stored rank of the period. This is a lower bound, and a warning is printed.                        |
+
+An explicit `n` that is smaller than a stored rank (rules 2 and 3) is an error. LangRank will
+not quietly clip a rank to fit.
+
+The `max_rank` fallback is a **lower bound**. If only the top few languages are stored, a
+language at the bottom of the stored list scores 0.0 even though the real list continues below
+it. The command warns once per rating:
+
+```
+warning: tiobe: n inferred from max stored rank (lower bound); scores for low-ranked
+languages are pessimistic. Pass --rank-population or --common-top.
+```
+
+## Top-N sources and --common-top
+
+Most sources publish a top-N list, so `rank_percentile` means "position within the published
+list", not "position among all languages". Two lists of different lengths are not on equal
+footing. Rank 10 in TIOBE's top 20 and rank 10 in PYPL's list of about 28 give:
+
+| Rating | r  | n  | score                     |
+|--------|----|----|---------------------------|
+| TIOBE  | 10 | 20 | 1 - 9/19 = 0.526          |
+| PYPL   | 10 | 28 | 1 - 9/27 = 0.667          |
+
+The two positions are the same, but the scores differ only because the lists have different
+lengths. `--common-top 20` sets `n = 20` for every rating, so both score 0.526. PYPL rows ranked
+21 to 28 are then **excluded** and reported. They are not scored 0.
+
+## plot compare
+
+```bash
+uv run langrank plot compare --language python --ratings tiobe,pypl,redmonk --years 10 \
+    --output compare.png
+```
+
+| Option                        | Default           | Meaning                                                                    |
+|-------------------------------|-------------------|----------------------------------------------------------------------------|
+| `--language` (required)       | -                 | Exactly one language.                                                      |
+| `--ratings` (required)        | -                 | Comma-separated ratings, at least two.                                     |
+| `--normalize`                 | `rank-percentile` | `rank-percentile`, `minmax` or `zscore`. `none` is rejected.               |
+| `--metric-map`                | -                 | `rating=metric,...` overrides of each rating's metric.                     |
+| `--rank-population`           | -                 | `rating=N,...` ranked population sizes (rule 2 above).                     |
+| `--common-top`                | -                 | Compare positions within a common top N (rule 1 above).                    |
+| `--since` / `--until`         | -                 | Window bounds (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`).                         |
+| `--years`                     | -                 | Last N years, resolved **per rating** from that rating's latest data.      |
+| `--output`                    | -                 | PNG path. Without it the plot opens in a window.                           |
+| `--title`                     | derived title     | Plot title.                                                                |
+| `--width` / `--height`        | `10.0` / `6.0`    | Figure size in inches.                                                     |
+| `--dpi`                       | `100`             | Resolution.                                                                |
+| `--markers` / `--no-markers`  | `--markers`       | Point markers (on by default because annual series are sparse).            |
+| `--show-values`               | off               | Print the derived values.                                                  |
+| `--format`                    | `table`           | `table` or `json`, for `--show-values`.                                    |
+
+The rank metric of each rating is the one metric whose unit is `rank` (for example
+`tiobe-rank`). Ratings with several rank metrics, such as `github`, need `--metric-map`.
+
+**Rendering.** The y-axis reads `rank percentile (derived; 1.0 = best)` with limits
+`[-0.02, 1.02]` and is not inverted. The title ends with `(derived: rank_percentile)`, and each
+legend entry is `<rating> (<metric>)`. A line never bridges a gap longer than twice that series'
+median period spacing. A footer lists the `n` rule and values used per rating, or `no data`.
+
+**Output of `--show-values`.** The table has the columns `rating, metric, period, raw_rank,
+raw_value, n, n_source, score, derivation_method`. `--format json` prints a JSON array to
+stdout. Each item carries `is_derived: true`, `derivation_method`, `population`,
+`population_source` and ISO dates. Warnings go to stderr, so the JSON stays parseable.
+
+**Exit codes.**
+
+| Code | When                                                                                           |
+|------|------------------------------------------------------------------------------------------------|
+| 0    | Plot written (or shown).                                                                       |
+| 1    | Analysis error: fewer than two ratings, unknown metric override, ambiguous rank metric, etc.  |
+| 2    | Usage error: missing `--language`/`--ratings`, `--normalize none` or unknown, bad `--format`.  |
+
+## Known caveats
+
+- **PYPL `c-cpp`.** PYPL publishes C and C++ as one combined category, which LangRank stores
+  as `c-cpp`. Comparing `c` or `c++` against `pypl` gives no PYPL line, plus a warning. The
+  category is never split.
+- **Stack Overflow survey rank is provider-computed.** `stackoverflow-survey-rank` is computed by
+  the provider from `worked_with_percent` among the stored rows, but is currently stored with
+  `is_derived = false` (a provenance follow-up outside this milestone). Normalized values copy
+  the source row's own flag into `source_is_derived`.
+- **Bundled CSVs are a subset.** The bundled provider data tracks about five languages per
+  period, while the real published lists are longer. Without `--rank-population` or
+  `--common-top`, `n` therefore falls back to `max_rank` (about 5), and the scores describe
+  position among the *tracked* languages.

@@ -42,3 +42,23 @@ bypassing the network fetch. The CLI checks whether the provider implements the 
 
 After records are returned, the pipeline continues from step 4 (normalize → validate →
 persist) as normal.
+
+## Cross-rating analysis layer
+
+Cross-rating features read stored observations and never write to SQLite. Every value they
+produce is derived and computed on read. They follow the same "pure core, thin orchestration"
+split as providers:
+
+- `src/langrank/analysis/` is **pure**: no DB and no I/O.
+  - `metrics.py` resolves which metric is a rating's rank (or value) metric and parses the
+    `rating=value` option maps.
+  - `normalization.py` holds the `NormalizationMethod` protocol, `rank_percentile`, `minmax`,
+    `zscore` and their registry.
+  - `models.py` holds `NormalizedPoint`, `NormalizationResult` and `PopulationSource`.
+- `Database.query_analysis_rows` (`db/repository.py`) returns provenance-complete `AnalysisRow`s
+  for exactly one rating and one metric. `QueryRow`, which export serialises, is left unchanged.
+- `src/langrank/services/comparison.py` (`ComparisonService`) resolves each rating's metric and
+  window (via `QueryService`), normalizes the **full** per-period population, then keeps the
+  requested languages. The CLI exposes it as `langrank plot compare`.
+
+See [/docs/cross-rating-analysis.md](/docs/cross-rating-analysis.md) for the user-facing rules.
