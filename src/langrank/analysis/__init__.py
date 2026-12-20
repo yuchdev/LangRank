@@ -2,9 +2,15 @@
 
 from langrank.analysis.composite import (
     DERIVED_COMPOSITE_LABEL,
+    AlignedInputs,
+    CompositeGap,
+    CompositePoint,
+    CompositeResult,
     CompositeSpec,
+    Contribution,
     MissingDataPolicy,
     build_composite_spec,
+    compute_composite,
     parse_metric_selector,
     parse_weights,
 )
@@ -43,9 +49,15 @@ from langrank.analysis.selection import (
 
 __all__ = [
     "DERIVED_COMPOSITE_LABEL",
+    "AlignedInputs",
+    "CompositeGap",
+    "CompositePoint",
+    "CompositeResult",
     "CompositeSpec",
+    "Contribution",
     "MissingDataPolicy",
     "build_composite_spec",
+    "compute_composite",
     "parse_metric_selector",
     "parse_weights",
     "NORMALIZATION_METHODS",
