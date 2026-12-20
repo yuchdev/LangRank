@@ -1,5 +1,13 @@
 """Pure cross-rating analysis: metric resolution and normalization math (no DB access)."""
 
+from langrank.analysis.composite import (
+    DERIVED_COMPOSITE_LABEL,
+    CompositeSpec,
+    MissingDataPolicy,
+    build_composite_spec,
+    parse_metric_selector,
+    parse_weights,
+)
 from langrank.analysis.metrics import (
     parse_int_map,
     parse_metric_map,
@@ -34,6 +42,12 @@ from langrank.analysis.selection import (
 )
 
 __all__ = [
+    "DERIVED_COMPOSITE_LABEL",
+    "CompositeSpec",
+    "MissingDataPolicy",
+    "build_composite_spec",
+    "parse_metric_selector",
+    "parse_weights",
     "NORMALIZATION_METHODS",
     "ExcludedRow",
     "MetricKind",
