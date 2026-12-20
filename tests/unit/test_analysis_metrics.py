@@ -73,3 +73,20 @@ def test_parse_int_map_rejects_non_positive(value: str) -> None:
 
 def test_parse_int_map_valid() -> None:
     assert parse_int_map("tiobe=50, pypl=28", option_name="--rank-population") == {"tiobe": 50, "pypl": 28}
+
+
+def test_resolve_value_metric_rules() -> None:
+    from langrank.analysis import resolve_value_metric
+
+    metrics = [_metric("a-rank", "rank"), _metric("a-share", "percent"), _metric("a-count", "count")]
+    assert resolve_value_metric("a", metrics, "a-share") == "a-share"
+    assert resolve_value_metric("a", metrics, "a-rank", "a-count") == "a-count"
+    with pytest.raises(AnalysisError, match="not available"):
+        resolve_value_metric("a", metrics, "a-share", "nope")
+    with pytest.raises(AnalysisError, match="is a rank metric"):
+        resolve_value_metric("a", metrics, "a-share", "a-rank")
+    with pytest.raises(AnalysisError, match="several value metrics"):
+        resolve_value_metric("a", metrics, "a-rank")
+    assert resolve_value_metric("a", metrics[:2], "a-rank") == "a-share"
+    with pytest.raises(AnalysisError, match="no value metric"):
+        resolve_value_metric("a", metrics[:1], "a-rank")
