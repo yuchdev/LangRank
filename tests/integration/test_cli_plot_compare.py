@@ -122,3 +122,10 @@ def test_plot_compare_accepts_value_methods(fetched: list[str], tmp_path: Path, 
     assert result.exit_code == 0, result.output
     assert output.exists()
     assert "stored rows" in result.output
+
+
+def test_plot_compare_show_values_table_keeps_bracketed_label(fetched: list[str], tmp_path: Path) -> None:
+    args = ["plot", "compare", "--language", "python", "--ratings", "tiobe,pypl", "--years", "1", "--show-values"]
+    result = runner.invoke(app, [*fetched, *args, "--output", str(tmp_path / "x.png")], env={"COLUMNS": "200"})
+    assert result.exit_code == 0, result.output
+    assert "rank_percentile[n=5;n_source=max_rank]" in result.stdout
