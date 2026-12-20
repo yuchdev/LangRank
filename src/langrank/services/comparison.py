@@ -1,0 +1,158 @@
+"""Cross-rating comparison: per-rating derived series for one or more languages.
+
+Raw values from different ratings are never compared directly. Each rating's full
+per-period population is normalized first (so population rules see every stored rank),
+then the requested languages are picked out. Read-only against SQLite.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Optional
+
+from langrank.analysis.metrics import resolve_rank_metric, resolve_value_metric
+from langrank.analysis.models import (
+    ExcludedRow,
+    MetricKind,
+    NormalizationOptions,
+    NormalizedPoint,
+)
+from langrank.analysis.normalization import NormalizationMethod, get_normalization_method
+from langrank.db.repository import Database
+from langrank.errors import AnalysisError
+from langrank.models import QueryFilters
+from langrank.services.query import QueryService
+
+#: Languages PYPL folds into its combined ``c-cpp`` category.
+_PYPL_COMBINED_C = {"c", "c++"}
+
+Window = tuple[Optional[date], Optional[date]]
+
+
+@dataclass(frozen=True)
+class ComparisonRequest:
+    """What to compare and how; every choice is explicit."""
+
+    language_ids: list[str]
+    rating_ids: list[str]
+    method: str
+    metric_overrides: dict[str, str] = field(default_factory=dict)
+    options: NormalizationOptions = field(default_factory=NormalizationOptions)
+    since: Optional[date] = None
+    until: Optional[date] = None
+    years: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class ComparisonSeries:
+    """The derived points of one rating, for the requested languages only."""
+
+    rating_id: str
+    metric_id: str
+    window: Window
+    points: list[NormalizedPoint]
+
+
+@dataclass(frozen=True)
+class ComparisonResult:
+    """Derived series per rating, plus everything that did not produce a point."""
+
+    method_id: str
+    series: list[ComparisonSeries]
+    excluded: list[ExcludedRow]
+    warnings: list[str]
+    missing: list[tuple[str, str]]
+
+
+def resolve_metric(database: Database, rating_id: str, method: NormalizationMethod, override: Optional[str]) -> str:
+    """Resolve the metric a method should read for ``rating_id`` (rank or value kind).
+
+    :param database: Source of metric definitions and the rating's default metric.
+    :param rating_id: Rating to resolve.
+    :param method: Normalization method; its ``applies_to`` selects rank vs value metrics.
+    :param override: Explicit metric id from ``--metric-map``.
+    :returns: The metric id to read.
+    """
+    metrics = database.list_metrics(rating_id)
+    if method.applies_to is MetricKind.VALUE:
+        rating = database.get_rating(rating_id)
+        default_metric = str(rating["default_metric"]) if rating is not None else ""
+        return resolve_value_metric(rating_id, metrics, default_metric, override)
+    return resolve_rank_metric(rating_id, metrics, override)
+
+
+def validate_ratings(database: Database, rating_ids: list[str], metric_overrides: dict[str, str]) -> None:
+    """Reject duplicate or unknown ratings and overrides for ratings not requested."""
+    if len(set(rating_ids)) != len(rating_ids):
+        raise AnalysisError(f"Duplicate ratings in request: {', '.join(rating_ids)}.")
+    unknown = [rating_id for rating_id in rating_ids if database.get_rating(rating_id) is None]
+    if unknown:
+        raise AnalysisError(
+            f"Unknown or never-fetched rating(s): {', '.join(unknown)}. Run 'langrank fetch <rating>' first."
+        )
+    stray = sorted(set(metric_overrides) - set(rating_ids))
+    if stray:
+        raise AnalysisError(f"--metric-map names rating(s) not in --ratings: {', '.join(stray)}.")
+
+
+class ComparisonService:
+    """Orchestrates metric resolution, window resolution and normalization per rating."""
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+        self._query = QueryService(database)
+
+    def compare(self, request: ComparisonRequest) -> ComparisonResult:
+        """Compare languages across ratings using one explicit normalization method.
+
+        :param request: Languages, ratings (at least two), method and options.
+        :returns: One derived series per rating, with warnings, exclusions and gaps.
+        :raises AnalysisError: On an invalid request or a normalization failure.
+        """
+        if len(request.rating_ids) < 2:
+            raise AnalysisError("Cross-rating comparison needs at least two ratings (--ratings a,b).")
+        if not request.language_ids:
+            raise AnalysisError("Cross-rating comparison needs at least one language.")
+        validate_ratings(self._database, request.rating_ids, request.metric_overrides)
+        method = get_normalization_method(request.method)
+        wanted = set(request.language_ids)
+        series: list[ComparisonSeries] = []
+        excluded: list[ExcludedRow] = []
+        warnings: list[str] = []
+        missing: list[tuple[str, str]] = []
+        for rating_id in request.rating_ids:
+            metric_id = resolve_metric(self._database, rating_id, method, request.metric_overrides.get(rating_id))
+            window = self.resolve_window(rating_id, metric_id, request.since, request.until, request.years)
+            rows = self._database.query_analysis_rows(
+                rating_id=rating_id, metric_id=metric_id, since=window[0], until=window[1]
+            )
+            result = method.normalize(rows, request.options)
+            points = [point for point in result.points if point.language_id in wanted]
+            series.append(ComparisonSeries(rating_id=rating_id, metric_id=metric_id, window=window, points=points))
+            warnings.extend(result.warnings)
+            excluded.extend(item for item in result.excluded if item.row.language_id in wanted)
+            present = {point.language_id for point in points}
+            for language_id in request.language_ids:
+                if language_id in present:
+                    continue
+                missing.append((rating_id, language_id))
+                if rating_id == "pypl" and language_id in _PYPL_COMBINED_C:
+                    warnings.append("pypl reports C/C++ as combined category 'c-cpp'; it is not split.")
+        return ComparisonResult(
+            method_id=method.method_id, series=series, excluded=excluded, warnings=warnings, missing=missing
+        )
+
+    def resolve_window(
+        self,
+        rating_id: str,
+        metric_id: str,
+        since: Optional[date],
+        until: Optional[date],
+        years: Optional[int],
+    ) -> Window:
+        """Resolve ``since/until/years`` for one rating through ``QueryService`` (single source of truth)."""
+        resolved = self._query.resolve_filters(
+            QueryFilters(rating_id=rating_id, metric_id=metric_id, since=since, until=until, years=years)
+        )
+        return resolved.filters.since, resolved.filters.until
