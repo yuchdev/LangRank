@@ -1027,11 +1027,11 @@ def _print_composite_table(result: CompositeResult, target: Console, explain: bo
 @app.command()
 def composite(
     ctx: typer.Context,
-    ratings: str = typer.Option(..., "--ratings", help="Comma-separated ratings to combine (required)"),
-    metric: str = typer.Option(..., "--metric", help="'rank' or rating=metric,... covering every rating (required)"),
-    normalize: str = typer.Option(..., "--normalize", help="Normalization method, e.g. rank-percentile (required)"),
-    weights: str = typer.Option(..., "--weights", help="One weight per rating, in --ratings order (required)"),
-    missing: str = typer.Option(..., "--missing", help="require-all | renormalize-weights | drop-language (required)"),
+    ratings: str = typer.Option(..., "--ratings", help="Comma-separated ratings to combine"),
+    metric: str = typer.Option(..., "--metric", help="'rank' or rating=metric,... covering every rating"),
+    normalize: str = typer.Option(..., "--normalize", help="Normalization method, e.g. rank-percentile"),
+    weights: str = typer.Option(..., "--weights", help="One weight per rating, in --ratings order"),
+    missing: str = typer.Option(..., "--missing", help="require-all | renormalize-weights | drop-language"),
     min_sources: Optional[int] = typer.Option(None, "--min-sources", help="Required with renormalize-weights"),
     languages: Optional[str] = typer.Option(None, "--languages"),
     top: Optional[int] = typer.Option(None, "--top", min=1, help="Top N by composite rank in the latest year"),
