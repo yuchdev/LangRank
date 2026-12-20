@@ -60,5 +60,11 @@ split as providers:
 - `src/langrank/services/comparison.py` (`ComparisonService`) resolves each rating's metric and
   window (via `QueryService`), normalizes the **full** per-period population, then keeps the
   requested languages. The CLI exposes it as `langrank plot compare`.
+- `src/langrank/analysis/selection.py` + `services/snapshot.py` (`SnapshotService`) pick one
+  reference period per rating, the latest in the target year or the latest overall, and copy
+  stored ranks at exactly that period (`langrank snapshot`).
+- `src/langrank/analysis/composite.py` + `services/composite.py` (`CompositeService`) validate an
+  explicit `CompositeSpec`, normalize per rating on native periods, align to an annual grid
+  (latest period in each year, no averaging) and combine (`langrank composite`).
 
 See [/docs/cross-rating-analysis.md](/docs/cross-rating-analysis.md) for the user-facing rules.

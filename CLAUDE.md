@@ -83,10 +83,18 @@ a new provider file.
 
 **Services** (`src/langrank/services/`): thin orchestration layer between providers/DB and the CLI —
 `FetchService` (runs the pipeline, records `fetch_runs`, never lets validation errors block a
-dry-run), `QueryService`, `ValidationService`, `StatusService`. Business logic belongs here, not in
-`cli.py`.
+dry-run), `QueryService`, `ValidationService`, `StatusService`, and the read-only cross-rating
+services `ComparisonService` (`plot compare`), `SnapshotService` (`snapshot`) and `CompositeService`
+(`composite`). Business logic belongs here, not in `cli.py`.
 
-**CLI** (`src/langrank/cli.py`): Typer app with subcommand groups (`ratings`, `languages`, `export`).
+**Analysis** (`src/langrank/analysis/`): pure cross-rating math, with no DB and no I/O. It holds
+`NormalizationMethod` (`rank_percentile`, `minmax`, `zscore`), snapshot reference-period selection,
+and `CompositeSpec`/`compute_composite`. It consumes `AnalysisRow`s from
+`Database.query_analysis_rows`; `QueryRow` stays frozen because export serialises it. Normalized and
+composite values are computed on read and never persisted. See `docs/cross-rating-analysis.md`.
+
+**CLI** (`src/langrank/cli.py`): Typer app with subcommand groups (`ratings`, `languages`, `export`,
+`plot`; the `plot` callback keeps the legacy single-rating plot, and `plot compare` is its sub-command).
 `AppState` (built once per invocation in `main_callback`) wires up `Database` + `ProviderRegistry`
 from `resolve_config()` (`config.py` — precedence is CLI flag > env var (`LANGRANK_DB`,
 `LANGRANK_CACHE`) > TOML config file > XDG default path). Errors are raised as `LangRankError`
@@ -101,8 +109,9 @@ subclasses (`errors.py`) and caught centrally in `main()`.
 - Derived/normalized values must be explicitly flagged (`is_derived`, `derivation_method`) and never
   presented as if they were raw source data.
 - Rating axes are not comparable across providers without explicit normalization (see
-  `docs/roadmap/0001-generic-implementation/plan.md` for the planned `rank_percentile` approach) —
-  don't build features that plot raw values from different ratings on one shared axis.
+  `docs/cross-rating-analysis.md`; `rank_percentile` is the default method). Don't build features
+  that plot raw values from different ratings on one shared axis. The legacy `plot` refuses rows
+  that span several ratings.
 - `docs/roadmap/` follows a strict Milestone -> Task -> Subtask hierarchy documented in
   `docs/roadmap/README.md`; when a doc references another doc, use an absolute-from-repo-root link
   (`/docs/...`), not relative `../` chains.
