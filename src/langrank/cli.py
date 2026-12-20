@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import calendar
+import csv
+import io
 import json
 import logging
 import sys
@@ -20,6 +22,7 @@ from langrank.analysis import (
     get_normalization_method,
     parse_int_map,
     parse_metric_map,
+    parse_snapshot_target,
 )
 from langrank.config import AppConfig, resolve_config
 from langrank.db import Database
@@ -38,6 +41,7 @@ from langrank.providers.base import FetchPayload, SupportsRawImport
 from langrank.services.comparison import ComparisonRequest, ComparisonService
 from langrank.services.fetch import FetchService
 from langrank.services.query import QueryService
+from langrank.services.snapshot import SnapshotRequest, SnapshotService, SnapshotTable
 from langrank.services.status import StatusService
 from langrank.services.validation import ValidationService
 
@@ -703,6 +707,165 @@ def plot_compare(
     )
     if output:
         err_console.print(f"Wrote {output}")
+
+
+_SNAPSHOT_RULE = "Cells are stored observations at each column's reference period; blanks are not filled."
+
+
+def _snapshot_to_json(table: SnapshotTable) -> dict[str, Any]:
+    """Serialise a snapshot; blank cells are ``null`` and every cell keeps its true date."""
+    return {
+        "target": {"kind": table.target.kind.value, "year": table.target.year},
+        "columns": [
+            {
+                "rating_id": column.rating_id,
+                "metric_id": column.metric_id,
+                "period_label": column.reference.period_label if column.reference else None,
+                "period_start": column.reference.period_start.isoformat() if column.reference else None,
+                "date_note": column.reference.date_note if column.reference else None,
+            }
+            for column in table.columns
+        ],
+        "rows": [
+            {
+                "language_id": row.language_id,
+                "display_name": row.display_name,
+                "cells": {
+                    rating_id: None
+                    if cell is None
+                    else {
+                        "rank": cell.rank,
+                        "value": cell.value,
+                        "period_label": cell.period_label,
+                        "period_start": cell.period_start.isoformat(),
+                        "source_url": cell.source_url,
+                        "is_derived": cell.is_derived,
+                        "derivation_method": cell.derivation_method,
+                    }
+                    for rating_id, cell in row.cells.items()
+                },
+            }
+            for row in table.rows
+        ],
+        "notes": table.notes,
+    }
+
+
+def _snapshot_to_csv_rows(table: SnapshotTable) -> list[dict[str, str]]:
+    """One dict per language with ``<rating>_rank``/``<rating>_period``; blanks are ``""``, never ``0``."""
+    result: list[dict[str, str]] = []
+    for row in table.rows:
+        item = {"language_id": row.language_id, "display_name": row.display_name}
+        for column in table.columns:
+            cell = row.cells[column.rating_id]
+            has_rank = cell is not None and cell.rank is not None
+            item[f"{column.rating_id}_rank"] = str(cell.rank) if cell is not None and has_rank else ""
+            item[f"{column.rating_id}_period"] = cell.period_label if cell is not None else ""
+        result.append(item)
+    return result
+
+
+def _snapshot_rich_table(table: SnapshotTable) -> tuple[Table, list[str]]:
+    rich_table = Table(title=f"Snapshot {table.target} (stored ranks, not combined)")
+    rich_table.add_column("language")
+    for column in table.columns:
+        period = column.reference.period_label if column.reference else "no data"
+        rich_table.add_column(f"{column.rating_id}\n{column.metric_id}\n{period}", justify="right", overflow="fold")
+    footnotes: dict[str, str] = {}
+    for row in table.rows:
+        values = [row.display_name]
+        for column in table.columns:
+            cell = row.cells[column.rating_id]
+            if cell is None or cell.rank is None:
+                values.append("—")
+                continue
+            text = str(cell.rank)
+            if cell.is_derived:
+                text += "*"
+                footnotes[column.rating_id] = cell.derivation_method or "provider-derived"
+            values.append(text)
+        rich_table.add_row(*values)
+    lines = [f"* {rating_id}: rank derived by the provider ({method})" for rating_id, method in footnotes.items()]
+    return rich_table, lines
+
+
+@app.command()
+def snapshot(
+    ctx: typer.Context,
+    when: str = typer.Argument(..., help="YYYY or 'latest'"),
+    ratings: Optional[str] = typer.Option(None, "--ratings", help="Comma-separated ratings (default: all with data)"),
+    metric_map: Optional[str] = typer.Option(None, "--metric-map", help="rating=metric,... overrides"),
+    languages: Optional[str] = typer.Option(None, "--languages"),
+    top: Optional[int] = typer.Option(None, "--top", min=1, help="Languages ranked <= N in any column"),
+    sort_by: Optional[str] = typer.Option(None, "--sort-by", help="Sort by this rating's rank"),
+    format_name: str = typer.Option("table", "--format", help="table, json or csv"),
+    output: Optional[Path] = typer.Option(None, "--output"),
+) -> None:
+    """Show each rating's stored rank side by side at one point in time (no interpolation)."""
+    state: AppState = ctx.obj
+    try:
+        target = parse_snapshot_target(when)
+    except AnalysisError as exc:
+        raise typer.BadParameter(str(exc), param_hint="WHEN") from exc
+    if format_name not in {"table", "json", "csv"}:
+        raise typer.BadParameter("expected 'table', 'json' or 'csv'.", param_hint="--format")
+    rating_ids = _split_csv(ratings)
+    for rating_id in rating_ids:
+        state.database.upsert_provider_metadata(state.providers.get(rating_id).metadata())
+    request = SnapshotRequest(
+        target=target,
+        rating_ids=rating_ids,
+        metric_overrides=parse_metric_map(metric_map),
+        language_ids=_language_ids(state, languages, None),
+        top=top,
+        sort_by=sort_by,
+    )
+    table = SnapshotService(state.database).snapshot(request)
+    if format_name == "json":
+        text = json.dumps(_snapshot_to_json(table), indent=2)
+    elif format_name == "csv":
+        csv_rows = _snapshot_to_csv_rows(table)
+        buffer = io.StringIO()
+        headers = ["language_id", "display_name"] + [
+            f"{column.rating_id}_{suffix}" for column in table.columns for suffix in ("rank", "period")
+        ]
+        writer = csv.DictWriter(buffer, fieldnames=headers, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(csv_rows)
+        text = buffer.getvalue()
+    else:
+        rich_table, footnotes = _snapshot_rich_table(table)
+        target_console = console
+        handle = None
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            handle = output.open("w", encoding="utf-8")
+            target_console = Console(file=handle, width=200)
+        try:
+            target_console.print(rich_table)
+            for line in [*footnotes, *table.notes, _SNAPSHOT_RULE]:
+                target_console.print(line, markup=False)
+        finally:
+            if handle is not None:
+                handle.close()
+        if output is not None:
+            err_console.print(f"Wrote {output}")
+        return
+    if output is None:
+        typer.echo(text, nl=not text.endswith("\n"))
+        for note in [*table.notes, _SNAPSHOT_RULE]:
+            err_console.print(note, markup=False)
+        return
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text, encoding="utf-8")
+    versions = {provider.provider_id: provider.metadata().parser_version for provider in state.providers.all()}
+    columns = _snapshot_to_json(table)["columns"]
+    write_metadata_sidecar(
+        output,
+        {"target": str(table.target), "columns": columns, "notes": [*table.notes, _SNAPSHOT_RULE]},
+        versions,
+    )
+    err_console.print(f"Wrote {output}")
 
 
 @app.command()
