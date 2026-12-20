@@ -6,6 +6,7 @@ No I/O and no DB access: every method takes ``AnalysisRow``s and returns a
 
 from __future__ import annotations
 
+import statistics
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import date
@@ -191,8 +192,98 @@ class RankPercentile:
         return max(row.rank or 0 for row in rows), PopulationSource.MAX_RANK
 
 
+class _ValueMethod:
+    """Shared grouping/orientation logic for value-metric normalizations.
+
+    The population is only the **stored rows** of each period (the tracked subset), not
+    the source's full list; the derivation label and a per-rating warning say so.
+    """
+
+    method_id = ""
+    cli_name = ""
+    applies_to = MetricKind.VALUE
+    degenerate_reason = ""
+
+    def _scores(self, values: list[float]) -> Optional[list[float]]:
+        raise NotImplementedError
+
+    def normalize(self, rows: Sequence[AnalysisRow], options: NormalizationOptions) -> NormalizationResult:
+        """Scale each period's stored values; degenerate periods are excluded, never filled.
+
+        :param rows: Value-unit rows; any number of ratings and periods.
+        :param options: ``inverted_metrics`` marks lower-is-better metrics.
+        :returns: Derived points, excluded rows with reasons, and warnings.
+        :raises AnalysisError: On rank-unit rows.
+        """
+        for row in rows:
+            if row.unit == "rank":
+                raise AnalysisError(
+                    f"{self.method_id} applies to value metrics only; {row.rating_id} metric "
+                    f"'{row.metric_id}' is a rank metric. Use rank-percentile."
+                )
+        points: list[NormalizedPoint] = []
+        excluded: list[ExcludedRow] = []
+        warnings: list[str] = []
+        warned: set[str] = set()
+        for (rating_id, metric_id, _period, _granularity), group in group_rows(rows).items():
+            valued = [row for row in group if row.value is not None]
+            excluded.extend(ExcludedRow(row=row, reason="no value") for row in group if row.value is None)
+            if not valued:
+                continue
+            inverted = metric_id in options.inverted_metrics
+            values = [-(row.value or 0.0) if inverted else (row.value or 0.0) for row in valued]
+            scores = self._scores(values)
+            if scores is None:
+                excluded.extend(ExcludedRow(row=row, reason=self.degenerate_reason) for row in valued)
+                continue
+            if rating_id not in warned:
+                warned.add(rating_id)
+                warnings.append(
+                    f"{rating_id}: {self.method_id} population is only the stored rows (tracked "
+                    "subset), not every language the source lists."
+                )
+            label = f"{self.method_id}[population=stored_rows;k={len(valued)}"
+            label += ";orientation=inverted]" if inverted else "]"
+            points.extend(
+                make_point(row, score=score, method_id=self.method_id, derivation_method=label)
+                for row, score in zip(valued, scores, strict=True)
+            )
+        return NormalizationResult(points=sort_points(points), excluded=excluded, warnings=warnings)
+
+
+class MinMax(_ValueMethod):
+    """``minmax``: ``(v - min) / (max - min)`` over a period's stored rows."""
+
+    method_id = "minmax"
+    cli_name = "minmax"
+    degenerate_reason = "zero range"
+
+    def _scores(self, values: list[float]) -> Optional[list[float]]:
+        low, high = min(values), max(values)
+        if high == low:
+            return None
+        return [(value - low) / (high - low) for value in values]
+
+
+class ZScore(_ValueMethod):
+    """``zscore``: ``(v - mean) / pstdev`` over a period's stored rows (unbounded)."""
+
+    method_id = "zscore"
+    cli_name = "zscore"
+    degenerate_reason = "zero variance"
+
+    def _scores(self, values: list[float]) -> Optional[list[float]]:
+        deviation = statistics.pstdev(values)
+        if deviation == 0:
+            return None
+        mean = statistics.fmean(values)
+        return [(value - mean) / deviation for value in values]
+
+
 NORMALIZATION_METHODS: Mapping[str, NormalizationMethod] = {
     RankPercentile.cli_name: RankPercentile(),
+    MinMax.cli_name: MinMax(),
+    ZScore.cli_name: ZScore(),
 }
 
 

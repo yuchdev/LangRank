@@ -38,6 +38,8 @@ class NormalizationOptions:
 
     population_overrides: Mapping[str, int] = field(default_factory=dict)
     common_top_n: Optional[int] = None
+    #: Metric ids whose ``higher_is_better`` is False; value methods negate them first.
+    inverted_metrics: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

@@ -112,3 +112,13 @@ def test_legacy_plot_refuses_multiple_ratings(tmp_path: Path) -> None:
     assert result.exit_code != 0
     assert "plot compare" in str(result.exception)
     assert not output.exists()
+
+
+@pytest.mark.parametrize("method", ["minmax", "zscore"])
+def test_plot_compare_accepts_value_methods(fetched: list[str], tmp_path: Path, method: str) -> None:
+    output = tmp_path / f"{method}.png"
+    args = ["plot", "compare", "--language", "python", "--ratings", "tiobe,pypl", "--normalize", method]
+    result = runner.invoke(app, [*fetched, *args, "--years", "3", "--output", str(output)])
+    assert result.exit_code == 0, result.output
+    assert output.exists()
+    assert "stored rows" in result.output

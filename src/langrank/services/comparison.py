@@ -7,7 +7,7 @@ then the requested languages are picked out. Read-only against SQLite.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Optional
 
@@ -116,6 +116,7 @@ class ComparisonService:
             raise AnalysisError("Cross-rating comparison needs at least one language.")
         validate_ratings(self._database, request.rating_ids, request.metric_overrides)
         method = get_normalization_method(request.method)
+        options = self._with_orientation(request.options, request.rating_ids)
         wanted = set(request.language_ids)
         series: list[ComparisonSeries] = []
         excluded: list[ExcludedRow] = []
@@ -127,7 +128,7 @@ class ComparisonService:
             rows = self._database.query_analysis_rows(
                 rating_id=rating_id, metric_id=metric_id, since=window[0], until=window[1]
             )
-            result = method.normalize(rows, request.options)
+            result = method.normalize(rows, options)
             points = [point for point in result.points if point.language_id in wanted]
             series.append(ComparisonSeries(rating_id=rating_id, metric_id=metric_id, window=window, points=points))
             warnings.extend(result.warnings)
@@ -142,6 +143,16 @@ class ComparisonService:
         return ComparisonResult(
             method_id=method.method_id, series=series, excluded=excluded, warnings=warnings, missing=missing
         )
+
+    def _with_orientation(self, options: NormalizationOptions, rating_ids: list[str]) -> NormalizationOptions:
+        """Add lower-is-better metrics (from metric definitions) to ``inverted_metrics``."""
+        inverted = {
+            metric.id
+            for rating_id in rating_ids
+            for metric in self._database.list_metrics(rating_id)
+            if not metric.higher_is_better
+        }
+        return replace(options, inverted_metrics=options.inverted_metrics | frozenset(inverted))
 
     def resolve_window(
         self,

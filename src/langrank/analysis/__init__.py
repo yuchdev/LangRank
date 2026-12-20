@@ -16,8 +16,10 @@ from langrank.analysis.models import (
 )
 from langrank.analysis.normalization import (
     NORMALIZATION_METHODS,
+    MinMax,
     NormalizationMethod,
     RankPercentile,
+    ZScore,
     get_normalization_method,
     rank_percentile_score,
 )
@@ -26,12 +28,14 @@ __all__ = [
     "NORMALIZATION_METHODS",
     "ExcludedRow",
     "MetricKind",
+    "MinMax",
     "NormalizationMethod",
     "NormalizationOptions",
     "NormalizationResult",
     "NormalizedPoint",
     "PopulationSource",
     "RankPercentile",
+    "ZScore",
     "get_normalization_method",
     "parse_int_map",
     "parse_metric_map",
