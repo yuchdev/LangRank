@@ -7,6 +7,8 @@ documents the commands that look **across** ratings, and the rules that keep the
 honest:
 
 - `langrank plot compare`: one language across several ratings, on a normalized axis.
+- `langrank snapshot`: each rating's stored rank side by side at one point in time. Nothing is
+  combined or normalized.
 
 Every value these commands produce from more than one rating is **derived**. It is computed when
 you run the command and never written to SQLite, it carries `is_derived = true` and a
@@ -165,3 +167,78 @@ stdout. Each item carries `is_derived: true`, `derivation_method`, `population`,
   period, while the real published lists are longer. Without `--rank-population` or
   `--common-top`, `n` therefore falls back to `max_rank` (about 5), and the scores describe
   position among the *tracked* languages.
+
+## Snapshots
+
+```bash
+uv run langrank snapshot 2020
+uv run langrank snapshot latest --sort-by tiobe --format csv --output latest.csv
+```
+
+A snapshot has one row per language and one column per rating. Each cell is a **stored rank**,
+copied verbatim, or is explicitly blank. Ranks sit side by side in a table and are never
+combined, normalized, re-ranked or interpolated, so no derived value is involved.
+
+| Option          | Default            | Meaning                                                                  |
+|-----------------|--------------------|--------------------------------------------------------------------------|
+| `WHEN` (arg)    | -                  | `YYYY` (1990 to 2100) or `latest`. Anything else exits 2.                |
+| `--ratings`     | all with data      | Comma-separated ratings. Listed ratings always get a column, even blank. |
+| `--metric-map`  | -                  | `rating=metric,...` overrides of each rating's rank metric.              |
+| `--languages`   | -                  | Exactly these languages. Rows that are entirely blank are kept.          |
+| `--top`         | -                  | Languages ranked `<= N` in **any** column. Cannot be used with `--languages`. |
+| `--sort-by`     | display name       | Sort by this rating's rank, ascending, with blanks last.                 |
+| `--format`      | `table`            | `table`, `json` or `csv`.                                                |
+| `--output`      | stdout             | Write to a file. JSON/CSV also write a `.metadata.json` sidecar.         |
+
+When `--ratings` is omitted, ratings with no stored observations or without a single rank
+metric (for example `github`, which has two) are skipped, and the skip is listed in the notes.
+
+### Selection rules
+
+1. **One reference period per column.** For each rating, LangRank picks one stored period and
+   reads every language's rank *at exactly that period*. A column is therefore always one
+   publication.
+2. **`YYYY`:** the reference period is the **latest** stored period within that calendar year.
+   The same rule works for annual and monthly sources. Nothing is ever borrowed from the
+   previous or next year. If a rating has nothing in that year, its column is blank and a note
+   says `<rating>: no observation in <YYYY>`.
+3. **`latest`:** the reference period is each rating's own latest period (latest-per-source),
+   so columns can have different dates. The dates are always printed.
+4. **Blanks are not filled.** A language absent at the reference period is blank, even if the
+   rating listed it a month earlier.
+
+**Worked example (semi-annual RedMonk).** RedMonk publishes about twice a year. LangRank stores
+those rankings as `month` rows dated January and June. For `snapshot 2020` with the bundled
+data, TIOBE and PYPL use `2020-12`, the Stack Overflow survey uses `2020`, and RedMonk uses its
+last 2020 publication:
+
+```
+┃ language   ┃ pypl-rank 2020-12 ┃ redmonk-rank 2020-06 ┃ stackoverflow-survey-rank 2020 ┃ tiobe-rank 2020-12 ┃
+│ C++        │                 — │                    4 │                              4 │                  4 │
+│ C/C++      │                 3 │                    — │                              — │                  — │
+│ Python     │                 1 │                    2 │                              2 │                  3 │
+redmonk: latest redmonk observation in 2020 is 2020-06
+pypl reports C and C++ as the combined category c-cpp
+Cells are stored observations at each column's reference period; blanks are not filled.
+```
+
+### Reading dates and blanks
+
+Each column header shows the rating, its metric and its reference period. A **date note**
+appears below the table when the date could surprise a reader:
+
+- `YYYY` target with a monthly source whose reference month is not December, for example
+  `latest redmonk observation in 2020 is 2020-06`;
+- `latest` target, always: `<rating>: as of <period>`, plus `dates differ between columns` when
+  the columns' reference dates fall in different years.
+
+| Format  | Blank cell                                     | Where the true date is                                              |
+|---------|------------------------------------------------|---------------------------------------------------------------------|
+| `table` | `—`                                            | Column header (reference period) and notes                          |
+| `json`  | `null`                                         | `columns[].period_start` and every cell's `period_start`/`period_label` |
+| `csv`   | `""` in `<rating>_rank` and `<rating>_period`. Never `0` | `<rating>_period` per cell. Notes go in the `.metadata.json` sidecar |
+
+A rank marked `*` in the table comes from a stored row with `is_derived = true`, meaning the
+provider computed it. A footnote names its `derivation_method`. Note that
+`stackoverflow-survey-rank` is provider-computed but currently stored with
+`is_derived = false` (see [Known caveats](#known-caveats)), so it shows no `*`.

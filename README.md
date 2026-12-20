@@ -30,8 +30,16 @@ uv run langrank plot compare --language python --ratings tiobe,pypl,redmonk --ye
     --output compare.png
 ```
 
+`langrank snapshot` shows each rating's stored rank side by side at one point in time. Every
+cell is a real observation with its true date, or blank, and is never interpolated:
+
+```bash
+uv run langrank snapshot 2020
+uv run langrank snapshot latest --sort-by tiobe
+```
+
 See [docs/cross-rating-analysis.md](/docs/cross-rating-analysis.md) for how the ranked
-population `n` is determined, and for the top-N caveat.
+population `n` is determined, the top-N caveat, and the snapshot selection rules.
 
 ## Installation
 
