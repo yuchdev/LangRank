@@ -83,7 +83,9 @@ the rule used is recorded as `population_source` (`n_source` in labels):
 | 3          | `list_size`         | Every stored row of the period carries the same integer `metadata_json["list_size"]`, the full published list length.    |
 | 4          | `max_rank`          | Fallback: the largest stored rank of the period. This is a lower bound, and a warning is printed.                        |
 
-An explicit `n` that is smaller than a stored rank (rules 2 and 3) is an error. LangRank will
+`--common-top` and `--rank-population` are mutually exclusive, because the common top N would
+override every per-rating population without telling you. An explicit `n` that is smaller than
+a stored rank (rules 2 and 3) is an error. LangRank will
 not quietly clip a rank to fit.
 
 The `max_rank` fallback is a **lower bound**. If only the top few languages are stored, a
@@ -153,8 +155,8 @@ stdout. Each item carries `is_derived: true`, `derivation_method`, `population`,
 | Code | When                                                                                           |
 |------|------------------------------------------------------------------------------------------------|
 | 0    | Plot written (or shown).                                                                       |
-| 1    | Analysis error: fewer than two ratings, unknown metric override, ambiguous rank metric, etc.  |
-| 2    | Usage error: missing `--language`/`--ratings`, `--normalize none` or unknown, bad `--format`.  |
+| 1    | Analysis error: unknown metric override, ambiguous rank metric, `--since` after `--until`, etc. |
+| 2    | Usage error: missing `--language`/`--ratings`, fewer than two ratings, `--normalize none` or unknown, `--rank-population` with `--common-top`, bad `--format`. |
 
 ## Known caveats
 

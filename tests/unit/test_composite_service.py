@@ -118,3 +118,10 @@ def test_comparison_service_unchanged_after_refactor(multi_rating_database: Data
     # Golden values from the bundled CSVs (rank_percentile with the max_rank fallback).
     tiobe = result.series[0].points
     assert [(p.period_label, p.raw_rank, p.population, p.score) for p in tiobe[-1:]] == [("2025-12", 1, 5, 1.0)]
+
+
+def test_composite_rejects_inverted_window(multi_rating_database: Database) -> None:
+    with pytest.raises(AnalysisError, match="is after"):
+        CompositeService(multi_rating_database).compute(
+            CompositeRequest(spec=_spec(), since=date(2025, 1, 1), until=date(2020, 12, 31))
+        )

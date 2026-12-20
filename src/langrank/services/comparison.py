@@ -160,6 +160,8 @@ class ComparisonService:
             raise AnalysisError("Cross-rating comparison needs at least two ratings (--ratings a,b).")
         if not request.language_ids:
             raise AnalysisError("Cross-rating comparison needs at least one language.")
+        if request.since is not None and request.until is not None and request.since > request.until:
+            raise AnalysisError(f"--since {request.since} is after --until {request.until}.")
         validate_ratings(self._database, request.rating_ids, request.metric_overrides)
         method = get_normalization_method(request.method)
         options = with_orientation(self._database, request.options, request.rating_ids)

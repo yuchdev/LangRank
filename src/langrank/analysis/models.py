@@ -13,6 +13,7 @@ from enum import StrEnum
 from typing import Any, Optional
 
 from langrank.db.repository import AnalysisRow
+from langrank.errors import AnalysisError
 from langrank.models import Granularity
 
 
@@ -40,6 +41,15 @@ class NormalizationOptions:
     common_top_n: Optional[int] = None
     #: Metric ids whose ``higher_is_better`` is False; value methods negate them first.
     inverted_metrics: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        if self.common_top_n is not None and self.population_overrides:
+            raise AnalysisError(
+                "--rank-population and --common-top are mutually exclusive: --common-top sets n "
+                "for every rating and would silently override the per-rating populations."
+            )
+        if self.common_top_n is not None and self.common_top_n < 1:
+            raise AnalysisError("--common-top must be positive.")
 
 
 @dataclass(frozen=True)

@@ -678,6 +678,16 @@ def plot_compare(
     if "," in language:
         raise typer.BadParameter("exactly one language is supported.", param_hint="--language")
     rating_ids = _split_csv(ratings)
+    if len(rating_ids) < 2:
+        raise typer.BadParameter("cross-rating comparison needs at least two ratings.", param_hint="--ratings")
+    try:
+        metric_overrides = parse_metric_map(metric_map)
+        options = NormalizationOptions(
+            population_overrides=parse_int_map(rank_population, option_name="--rank-population"),
+            common_top_n=common_top,
+        )
+    except AnalysisError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     for rating_id in rating_ids:
         state.database.upsert_provider_metadata(state.providers.get(rating_id).metadata())
     language_ids = _language_ids(state, language, None)
@@ -685,11 +695,8 @@ def plot_compare(
         language_ids=language_ids,
         rating_ids=rating_ids,
         method=normalize,
-        metric_overrides=parse_metric_map(metric_map),
-        options=NormalizationOptions(
-            population_overrides=parse_int_map(rank_population, option_name="--rank-population"),
-            common_top_n=common_top,
-        ),
+        metric_overrides=metric_overrides,
+        options=options,
         since=_parse_date(since),
         until=_parse_date(until, is_end=True),
         years=years,
@@ -766,8 +773,7 @@ def _snapshot_to_csv_rows(table: SnapshotTable) -> list[dict[str, str]]:
         item = {"language_id": row.language_id, "display_name": row.display_name}
         for column in table.columns:
             cell = row.cells[column.rating_id]
-            has_rank = cell is not None and cell.rank is not None
-            item[f"{column.rating_id}_rank"] = str(cell.rank) if cell is not None and has_rank else ""
+            item[f"{column.rating_id}_rank"] = str(cell.rank) if cell is not None and cell.rank is not None else ""
             item[f"{column.rating_id}_period"] = cell.period_label if cell is not None else ""
         result.append(item)
     return result
@@ -779,7 +785,7 @@ def _snapshot_rich_table(table: SnapshotTable) -> tuple[Table, list[str]]:
     for column in table.columns:
         period = column.reference.period_label if column.reference else "no data"
         rich_table.add_column(f"{column.rating_id}\n{column.metric_id}\n{period}", justify="right", overflow="fold")
-    footnotes: dict[str, str] = {}
+    footnotes: dict[str, set[str]] = {}
     for row in table.rows:
         values = [row.display_name]
         for column in table.columns:
@@ -790,10 +796,13 @@ def _snapshot_rich_table(table: SnapshotTable) -> tuple[Table, list[str]]:
             text = str(cell.rank)
             if cell.is_derived:
                 text += "*"
-                footnotes[column.rating_id] = cell.derivation_method or "provider-derived"
+                footnotes.setdefault(column.rating_id, set()).add(cell.derivation_method or "provider-derived")
             values.append(text)
         rich_table.add_row(*values)
-    lines = [f"* {rating_id}: rank derived by the provider ({method})" for rating_id, method in footnotes.items()]
+    lines = [
+        f"* {rating_id}: rank derived by the provider ({', '.join(sorted(methods))})"
+        for rating_id, methods in footnotes.items()
+    ]
     return rich_table, lines
 
 

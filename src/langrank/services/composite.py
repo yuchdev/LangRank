@@ -82,6 +82,8 @@ class CompositeService:
         spec = request.spec
         if request.language_ids and request.top is not None:
             raise AnalysisError("Use either --languages or --top, not both.")
+        if request.since is not None and request.until is not None and request.since > request.until:
+            raise AnalysisError(f"--since {request.since} is after --until {request.until}.")
         rating_ids = list(spec.rating_ids)
         validate_ratings(self._database, rating_ids, {})
         method = get_normalization_method(spec.method)

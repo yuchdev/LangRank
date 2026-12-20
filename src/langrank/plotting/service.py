@@ -62,7 +62,8 @@ def _footer(result: ComparisonResult) -> str:
             )
             text = f"{series.rating_id}: n={used}"
         else:
-            text = f"{series.rating_id}: {series.points[0].derivation_method.split(']')[0]}]"
+            labels = sorted({point.derivation_method for point in series.points})
+            text = f"{series.rating_id}: {', '.join(labels)}"
         if series.rating_id in missing_ratings:
             text += " (some languages: no data)"
         parts.append(text)

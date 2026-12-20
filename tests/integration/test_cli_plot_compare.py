@@ -53,10 +53,25 @@ def test_plot_compare_rejects_unknown_method(fetched: list[str], tmp_path: Path)
 
 def test_plot_compare_requires_two_ratings(fetched: list[str], tmp_path: Path) -> None:
     args = ["plot", "compare", "--language", "python", "--ratings", "tiobe"]
+    result = runner.invoke(app, [*fetched, *args, "--output", str(tmp_path / "x.png")], env={"COLUMNS": "200"})
+    assert result.exit_code == 2
+    assert "at least two ratings" in result.output
+    assert not (tmp_path / "x.png").exists()
+
+
+def test_plot_compare_rejects_population_with_common_top(fetched: list[str], tmp_path: Path) -> None:
+    args = ["plot", "compare", "--language", "python", "--ratings", "tiobe,pypl"]
+    extra = ["--rank-population", "tiobe=50", "--common-top", "20", "--output", str(tmp_path / "x.png")]
+    result = runner.invoke(app, [*fetched, *args, *extra], env={"COLUMNS": "200"})
+    assert result.exit_code == 2
+    assert "mutually exclusive" in result.output
+
+
+def test_plot_compare_rejects_inverted_window(fetched: list[str], tmp_path: Path) -> None:
+    args = ["plot", "compare", "--language", "python", "--ratings", "tiobe,pypl", "--since", "2025", "--until", "2020"]
     result = runner.invoke(app, [*fetched, *args, "--output", str(tmp_path / "x.png")])
     assert result.exit_code != 0
-    assert "at least two ratings" in str(result.exception)
-    assert not (tmp_path / "x.png").exists()
+    assert "is after" in str(result.exception)
 
 
 def test_plot_compare_show_values_json_marks_derived(fetched: list[str], tmp_path: Path) -> None:

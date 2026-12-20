@@ -135,3 +135,10 @@ def test_get_normalization_method_none_is_rejected() -> None:
     with pytest.raises(AnalysisError, match="rank-percentile"):
         get_normalization_method("bogus")
     assert get_normalization_method("Rank-Percentile").method_id == "rank_percentile"
+
+
+def test_options_reject_population_override_with_common_top() -> None:
+    with pytest.raises(AnalysisError, match="mutually exclusive"):
+        NormalizationOptions(population_overrides={"tiobe": 50}, common_top_n=20)
+    with pytest.raises(AnalysisError, match="positive"):
+        NormalizationOptions(common_top_n=0)

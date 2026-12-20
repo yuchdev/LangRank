@@ -231,7 +231,9 @@ class _ValueMethod:
             if not valued:
                 continue
             inverted = metric_id in options.inverted_metrics
-            values = [-(row.value or 0.0) if inverted else (row.value or 0.0) for row in valued]
+            values = [float(row.value) for row in valued if row.value is not None]
+            if inverted:
+                values = [-value for value in values]
             scores = self._scores(values)
             if scores is None:
                 excluded.extend(ExcludedRow(row=row, reason=self.degenerate_reason) for row in valued)
