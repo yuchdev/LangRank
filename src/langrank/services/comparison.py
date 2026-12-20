@@ -16,6 +16,7 @@ from langrank.analysis.models import (
     ExcludedRow,
     MetricKind,
     NormalizationOptions,
+    NormalizationResult,
     NormalizedPoint,
 )
 from langrank.analysis.normalization import NormalizationMethod, get_normalization_method
@@ -96,6 +97,51 @@ def validate_ratings(database: Database, rating_ids: list[str], metric_overrides
         raise AnalysisError(f"--metric-map names rating(s) not in --ratings: {', '.join(stray)}.")
 
 
+def normalize_rating(
+    database: Database,
+    *,
+    rating_id: str,
+    metric_id: str,
+    method: NormalizationMethod,
+    options: NormalizationOptions,
+    since: Optional[date],
+    until: Optional[date],
+) -> NormalizationResult:
+    """Normalize one rating's **full** per-period population within a window.
+
+    Every language is read (no language filter) so population rules such as the
+    ``max_rank`` fallback see every stored rank; callers filter points afterwards.
+    """
+    rows = database.query_analysis_rows(rating_id=rating_id, metric_id=metric_id, since=since, until=until)
+    return method.normalize(rows, options)
+
+
+def with_orientation(database: Database, options: NormalizationOptions, rating_ids: list[str]) -> NormalizationOptions:
+    """Add lower-is-better metrics (from metric definitions) to ``inverted_metrics``."""
+    inverted = {
+        metric.id
+        for rating_id in rating_ids
+        for metric in database.list_metrics(rating_id)
+        if not metric.higher_is_better
+    }
+    return replace(options, inverted_metrics=options.inverted_metrics | frozenset(inverted))
+
+
+def resolve_rating_window(
+    query: QueryService,
+    rating_id: str,
+    metric_id: str,
+    since: Optional[date],
+    until: Optional[date],
+    years: Optional[int],
+) -> Window:
+    """Resolve ``since/until/years`` for one rating through ``QueryService`` (single source of truth)."""
+    resolved = query.resolve_filters(
+        QueryFilters(rating_id=rating_id, metric_id=metric_id, since=since, until=until, years=years)
+    )
+    return resolved.filters.since, resolved.filters.until
+
+
 class ComparisonService:
     """Orchestrates metric resolution, window resolution and normalization per rating."""
 
@@ -116,7 +162,7 @@ class ComparisonService:
             raise AnalysisError("Cross-rating comparison needs at least one language.")
         validate_ratings(self._database, request.rating_ids, request.metric_overrides)
         method = get_normalization_method(request.method)
-        options = self._with_orientation(request.options, request.rating_ids)
+        options = with_orientation(self._database, request.options, request.rating_ids)
         wanted = set(request.language_ids)
         series: list[ComparisonSeries] = []
         excluded: list[ExcludedRow] = []
@@ -125,10 +171,15 @@ class ComparisonService:
         for rating_id in request.rating_ids:
             metric_id = resolve_metric(self._database, rating_id, method, request.metric_overrides.get(rating_id))
             window = self.resolve_window(rating_id, metric_id, request.since, request.until, request.years)
-            rows = self._database.query_analysis_rows(
-                rating_id=rating_id, metric_id=metric_id, since=window[0], until=window[1]
+            result = normalize_rating(
+                self._database,
+                rating_id=rating_id,
+                metric_id=metric_id,
+                method=method,
+                options=options,
+                since=window[0],
+                until=window[1],
             )
-            result = method.normalize(rows, options)
             points = [point for point in result.points if point.language_id in wanted]
             series.append(ComparisonSeries(rating_id=rating_id, metric_id=metric_id, window=window, points=points))
             warnings.extend(result.warnings)
@@ -144,16 +195,6 @@ class ComparisonService:
             method_id=method.method_id, series=series, excluded=excluded, warnings=warnings, missing=missing
         )
 
-    def _with_orientation(self, options: NormalizationOptions, rating_ids: list[str]) -> NormalizationOptions:
-        """Add lower-is-better metrics (from metric definitions) to ``inverted_metrics``."""
-        inverted = {
-            metric.id
-            for rating_id in rating_ids
-            for metric in self._database.list_metrics(rating_id)
-            if not metric.higher_is_better
-        }
-        return replace(options, inverted_metrics=options.inverted_metrics | frozenset(inverted))
-
     def resolve_window(
         self,
         rating_id: str,
@@ -162,8 +203,5 @@ class ComparisonService:
         until: Optional[date],
         years: Optional[int],
     ) -> Window:
-        """Resolve ``since/until/years`` for one rating through ``QueryService`` (single source of truth)."""
-        resolved = self._query.resolve_filters(
-            QueryFilters(rating_id=rating_id, metric_id=metric_id, since=since, until=until, years=years)
-        )
-        return resolved.filters.since, resolved.filters.until
+        """Resolve the window of one rating (delegates to :func:`resolve_rating_window`)."""
+        return resolve_rating_window(self._query, rating_id, metric_id, since, until, years)
