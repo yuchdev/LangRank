@@ -38,8 +38,18 @@ uv run langrank snapshot 2020
 uv run langrank snapshot latest --sort-by tiobe
 ```
 
+`langrank composite` is an **opt-in, derived** weighted combination. It is never a hidden
+average and never "the true popularity rating". Sources, metric, normalization, weights and
+missing-data policy are all required, and every output row is labelled `derived composite`:
+
+```bash
+uv run langrank composite --ratings tiobe,pypl,redmonk,stackoverflow-survey --metric rank \
+    --normalize rank-percentile --weights 1,1,1,2 --missing require-all --years 10 --explain
+```
+
 See [docs/cross-rating-analysis.md](/docs/cross-rating-analysis.md) for how the ranked
-population `n` is determined, the top-N caveat, and the snapshot selection rules.
+population `n` is determined, the top-N caveat, the snapshot selection rules, and the composite
+policies.
 
 ## Installation
 

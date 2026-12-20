@@ -9,6 +9,8 @@ honest:
 - `langrank plot compare`: one language across several ratings, on a normalized axis.
 - `langrank snapshot`: each rating's stored rank side by side at one point in time. Nothing is
   combined or normalized.
+- `langrank composite`: an opt-in, fully explicit weighted combination, labelled
+  `derived composite`.
 
 Every value these commands produce from more than one rating is **derived**. It is computed when
 you run the command and never written to SQLite, it carries `is_derived = true` and a
@@ -242,3 +244,107 @@ A rank marked `*` in the table comes from a stored row with `is_derived = true`,
 provider computed it. A footnote names its `derivation_method`. Note that
 `stackoverflow-survey-rank` is provider-computed but currently stored with
 `is_derived = false` (see [Known caveats](#known-caveats)), so it shows no `*`.
+
+## Composite index
+
+> **A composite is not a popularity score.** It is a derived number you built from your own
+> choice of sources, weights, normalization and missing-data policy. Different choices give
+> different rankings. Every output row carries the label `derived composite` and its full
+> recipe. Do not present it as "the true popularity rating".
+
+```bash
+uv run langrank composite --ratings tiobe,pypl,redmonk,stackoverflow-survey --metric rank \
+    --normalize rank-percentile --weights 1,1,1,2 --missing require-all --years 10 --explain
+```
+
+### Required ingredients
+
+None of these five options has a default. Omitting any of them is a usage error (exit 2),
+because a default would be a hidden choice about how popularity is measured:
+
+| Option        | Values                                                     | Why it is required                                         |
+|---------------|------------------------------------------------------------|------------------------------------------------------------|
+| `--ratings`   | Two or more ratings, comma-separated                       | Which signals are combined                                 |
+| `--metric`    | `rank`, or `rating=metric,...` covering exactly the ratings | Which series of each rating is used                        |
+| `--normalize` | `rank-percentile`, `minmax`, `zscore` (`none` is rejected) | How incomparable scales become one scale                  |
+| `--weights`   | One non-negative number per rating, in `--ratings` order   | How much each signal counts                                |
+| `--missing`   | `require-all`, `renormalize-weights`, `drop-language`      | What happens when a rating has no value                    |
+
+Related options are `--min-sources K` (required with, and only allowed with,
+`renormalize-weights`), `--languages` or `--top N` (top N by composite rank in the latest
+year), `--since`/`--until`/`--years`, `--rank-population`/`--common-top` (see
+[How n is determined](#how-n-is-determined)), `--explain`, `--format table|json|csv` and
+`--output`. Every weight must be finite and non-negative, and they must not all be zero. A
+rating with weight 0 is kept, with a warning that it does not affect the score.
+`--metric rank` requires a rank method (`rank-percentile`). Value methods need an explicit
+map of value metrics.
+
+### Formula
+
+For one language and year, over the ratings used:
+
+```
+score = Σ wᵢ · sᵢ / Σ wᵢ          effective_weightᵢ = wᵢ / Σ wᵢ
+```
+
+`sᵢ` is the rating's normalized score. The **composite rank** per year uses competition
+ranking (`1, 2, 2, 4`), so ties share a rank. The composite rank is itself derived and is
+computed over every language with stored data, before `--languages` or `--top` filter the
+output.
+
+### Missing-data policies
+
+None of the policies imputes a value. Worked example with illustrative normalized scores.
+`tiobe` has weight 1 and `redmonk` has weight 3. Rust has no RedMonk point in this year:
+
+| Language | tiobe `s` | redmonk `s` |
+|----------|-----------|-------------|
+| Python   | 1.0       | 0.5         |
+| Rust     | 0.6       | (none)      |
+
+| Policy                                   | Python (derived composite)               | Rust                                                                 |
+|------------------------------------------|------------------------------------------|----------------------------------------------------------------------|
+| `require-all`                            | (1·1.0 + 3·0.5) / 4 = **0.625**, 2/2     | gap: `missing redmonk (require-all)`                                 |
+| `renormalize-weights --min-sources 1`    | **0.625**, 2/2                           | 1·0.6 / 1 = **0.6**, 1/2. tiobe's effective weight becomes 1.0       |
+| `renormalize-weights --min-sources 2`    | **0.625**, 2/2                           | gap: `below min-sources`                                             |
+| `drop-language`                          | **0.625**, 2/2                           | removed from every year and listed in `dropped_languages`            |
+
+- `require-all` scores a cell only when every rating has a point.
+- `renormalize-weights` uses the ratings that are present and rescales their weights to sum to
+  1. Output shows `sources_present/sources_total`. A cell below `--min-sources`, or whose
+  present ratings all have weight 0, is a gap.
+- `drop-language` removes a language from the whole result if it is missing in any rating in
+  any year of the grid.
+
+### Year alignment
+
+Ratings publish at different cadences: monthly (TIOBE, PYPL), semi-annual (RedMonk) and
+annual (Stack Overflow survey). The composite uses an **annual grid**:
+
+1. Each rating is normalized on its **native** periods, so `n` is that publication's
+   population.
+2. For each year, LangRank takes each rating's point from the **latest period in that year**.
+   This is the same rule as [snapshots](#selection-rules). A language absent at that period has
+   no point for that rating and year. Nothing is taken from an earlier month.
+3. Monthly values are **never averaged** into a year, because averaging would be exactly the
+   hidden aggregation this feature forbids.
+
+The year grid is the union of the years in each rating's window, clipped to `--since`/`--until`.
+
+### Reading the output
+
+- **Table.** It starts with `DERIVED COMPOSITE - not a source rating`, followed by the recipe
+  (`composite[method=rank_percentile;weights=tiobe:1,...;missing=require-all]`) and the grid
+  rule. The columns are `year, composite_rank, language, score, sources (k/m), label`, and the
+  label is `derived composite` on every row. `--explain` adds an indented row per contribution
+  with the rating, normalized score, weight and effective weight, and the metric, source period,
+  raw rank and normalization label. Gaps, dropped languages and warnings follow the table.
+- **JSON.** The top level has `label`, `spec`, `grid: "year"`, `points`, `gaps`,
+  `dropped_languages` and `warnings`. Each point carries `label`, `is_derived`,
+  `derivation_method` and its `contributions`. Each contribution includes `source_period_start`,
+  `raw_rank`, `normalized_score`, `normalization_label`, `weight` and `effective_weight`.
+- **CSV.** There is one row per point, with `label, year, composite_rank, language_id, score,
+  sources_present, sources_total, derivation_method`. For each rating there are also
+  `<rating>_normalized`, `<rating>_source_period` and `<rating>_effective_weight`, which are
+  blank, never `0`, when the rating was not used. With `--output`, the `.metadata.json` sidecar
+  records the full spec, gaps, dropped languages and warnings.
