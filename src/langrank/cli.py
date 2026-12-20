@@ -14,10 +14,17 @@ from rich.console import Console
 from rich.table import Table
 
 from langrank import __version__
+from langrank.analysis import (
+    NormalizationOptions,
+    NormalizedPoint,
+    get_normalization_method,
+    parse_int_map,
+    parse_metric_map,
+)
 from langrank.config import AppConfig, resolve_config
 from langrank.db import Database
 from langrank.db.migrations import SCHEMA_VERSION
-from langrank.errors import LangRankError
+from langrank.errors import AnalysisError, LangRankError
 from langrank.exports.csv_export import export_csv
 from langrank.exports.json_export import (
     export_json_nested,
@@ -28,6 +35,7 @@ from langrank.models import FetchRequest, FetchRunStatus, QueryFilters
 from langrank.plotting.service import PlotService
 from langrank.providers import ProviderRegistry
 from langrank.providers.base import FetchPayload, SupportsRawImport
+from langrank.services.comparison import ComparisonRequest, ComparisonService
 from langrank.services.fetch import FetchService
 from langrank.services.query import QueryService
 from langrank.services.status import StatusService
@@ -37,10 +45,13 @@ app = typer.Typer(help="LangRank CLI", no_args_is_help=True)
 ratings_app = typer.Typer(help="Inspect ratings/providers", invoke_without_command=True)
 languages_app = typer.Typer(help="Inspect canonical languages", invoke_without_command=True)
 export_app = typer.Typer(help="Export observations")
+plot_app = typer.Typer(help="Plot rating history", invoke_without_command=True)
 app.add_typer(ratings_app, name="ratings")
 app.add_typer(languages_app, name="languages")
 app.add_typer(export_app, name="export")
+app.add_typer(plot_app, name="plot")
 console = Console()
+err_console = Console(stderr=True)
 
 
 class AppState:
@@ -132,6 +143,43 @@ def _build_filters(
         top=top,
         top_current=top_current,
     )
+
+
+def _split_csv(value: Optional[str]) -> list[str]:
+    return [item.strip() for item in (value or "").split(",") if item.strip()]
+
+
+def _render_normalized_points(points: list[NormalizedPoint], format_name: str) -> None:
+    """Print derived points; JSON goes to stdout unadorned so it stays machine-readable."""
+    if format_name == "json":
+        typer.echo(json.dumps([point.to_dict() for point in points], indent=2))
+        return
+    table = Table(title="Derived values (not raw source data)")
+    for column in [
+        "rating",
+        "metric",
+        "period",
+        "raw_rank",
+        "raw_value",
+        "n",
+        "n_source",
+        "score",
+        "derivation_method",
+    ]:
+        table.add_column(column, overflow="fold")
+    for point in points:
+        table.add_row(
+            point.rating_id,
+            point.metric_id,
+            point.period_label,
+            "-" if point.raw_rank is None else str(point.raw_rank),
+            "-" if point.raw_value is None else f"{point.raw_value:g}",
+            "-" if point.population is None else str(point.population),
+            point.population_source.value if point.population_source else "-",
+            f"{point.score:.4f}",
+            point.derivation_method,
+        )
+    console.print(table)
 
 
 def _render_rows(rows: list[Any], format_name: str) -> None:
@@ -520,8 +568,8 @@ def export_json_command(
     console.print(f"Wrote {output}")
 
 
-@app.command()
-def plot(
+@plot_app.callback()
+def plot_callback(
     ctx: typer.Context,
     rating: Optional[str] = typer.Option(None, "--rating"),
     metric: str = typer.Option("rating", "--metric"),
@@ -541,6 +589,9 @@ def plot(
     markers: bool = typer.Option(False, "--markers"),
     invert_rank: bool = typer.Option(True, "--invert-rank/--no-invert-rank"),
 ) -> None:
+    """Plot one rating's raw history (or run a sub-command such as 'compare')."""
+    if ctx.invoked_subcommand is not None:
+        return
     state: AppState = ctx.obj
     filters = _build_filters(
         state,
@@ -557,6 +608,13 @@ def plot(
         top_current,
     )
     rows = [row for row in QueryService(state.database).query(filters) if row.metric_id == metric]
+    rating_ids = sorted({row.rating_id for row in rows})
+    if len(rating_ids) > 1:
+        raise LangRankError(
+            "Refusing to plot raw values from several ratings on one axis "
+            f"({', '.join(rating_ids)}): rating axes are not comparable. Use 'langrank plot compare' "
+            "for a normalized cross-rating comparison, or pass --rating."
+        )
     PlotService().plot(
         rows,
         metric_id=metric,
@@ -570,6 +628,81 @@ def plot(
     )
     if output:
         console.print(f"Wrote {output}")
+
+
+@plot_app.command("compare")
+def plot_compare(
+    ctx: typer.Context,
+    language: str = typer.Option(..., "--language", help="Exactly one language to compare"),
+    ratings: str = typer.Option(..., "--ratings", help="Comma-separated ratings (at least two)"),
+    normalize: str = typer.Option("rank-percentile", "--normalize", help="Normalization method; 'none' is not allowed"),
+    metric_map: Optional[str] = typer.Option(None, "--metric-map", help="rating=metric,... overrides"),
+    rank_population: Optional[str] = typer.Option(
+        None, "--rank-population", help="rating=N,... ranked population sizes"
+    ),
+    common_top: Optional[int] = typer.Option(
+        None, "--common-top", min=1, help="Compare positions within a common top N"
+    ),
+    since: Optional[str] = typer.Option(None, "--since"),
+    until: Optional[str] = typer.Option(None, "--until"),
+    years: Optional[int] = typer.Option(None, "--years"),
+    output: Optional[Path] = typer.Option(None, "--output"),
+    title: Optional[str] = typer.Option(None, "--title"),
+    width: float = typer.Option(10.0, "--width"),
+    height: float = typer.Option(6.0, "--height"),
+    dpi: int = typer.Option(100, "--dpi"),
+    markers: bool = typer.Option(True, "--markers/--no-markers"),
+    show_values: bool = typer.Option(False, "--show-values", help="Print the derived values"),
+    format_name: str = typer.Option("table", "--format", help="table or json (for --show-values)"),
+) -> None:
+    """Compare one language across ratings on a normalized, explicitly derived axis."""
+    state: AppState = ctx.obj
+    try:
+        get_normalization_method(normalize)
+    except AnalysisError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--normalize") from exc
+    if format_name not in {"table", "json"}:
+        raise typer.BadParameter("expected 'table' or 'json'.", param_hint="--format")
+    if "," in language:
+        raise typer.BadParameter("exactly one language is supported.", param_hint="--language")
+    rating_ids = _split_csv(ratings)
+    for rating_id in rating_ids:
+        state.database.upsert_provider_metadata(state.providers.get(rating_id).metadata())
+    language_ids = _language_ids(state, language, None)
+    request = ComparisonRequest(
+        language_ids=language_ids,
+        rating_ids=rating_ids,
+        method=normalize,
+        metric_overrides=parse_metric_map(metric_map),
+        options=NormalizationOptions(
+            population_overrides=parse_int_map(rank_population, option_name="--rank-population"),
+            common_top_n=common_top,
+        ),
+        since=_parse_date(since),
+        until=_parse_date(until, is_end=True),
+        years=years,
+    )
+    result = ComparisonService(state.database).compare(request)
+    for warning in result.warnings:
+        err_console.print(f"[yellow]warning: {warning}[/yellow]")
+    for rating_id, language_id in result.missing:
+        err_console.print(f"[yellow]no data: {language_id} has no {result.method_id} points in {rating_id}[/yellow]")
+    if show_values:
+        _render_normalized_points([p for s in result.series for p in s.points], format_name)
+    language_row = state.database.find_language(language_ids[0])
+    language_label = str(language_row["display_name"]) if language_row is not None else language_ids[0]
+    PlotService().plot_compare(
+        result,
+        language_label=language_label,
+        output=output,
+        title=title,
+        width=width,
+        height=height,
+        dpi=dpi,
+        markers=markers,
+    )
+    if output:
+        err_console.print(f"Wrote {output}")
 
 
 @app.command()

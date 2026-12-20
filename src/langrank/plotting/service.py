@@ -1,12 +1,72 @@
 from __future__ import annotations
 
+import statistics
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import matplotlib.pyplot as plt
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 
+from langrank.analysis.models import NormalizedPoint
 from langrank.db.repository import QueryRow
+from langrank.services.comparison import ComparisonResult
+
+#: Y-axis label and limits per normalization method. ``None`` limits mean unbounded.
+_COMPARE_AXES: dict[str, tuple[str, Optional[tuple[float, float]]]] = {
+    "rank_percentile": ("rank percentile (derived; 1.0 = best)", (-0.02, 1.02)),
+    "minmax": ("min-max score (derived; 1.0 = highest stored value)", (-0.02, 1.02)),
+    "zscore": ("z-score (derived)", None),
+}
+
+
+def _split_on_gaps(points: Sequence[NormalizedPoint]) -> list[list[NormalizedPoint]]:
+    """Split a series wherever a gap exceeds twice its median period spacing.
+
+    Missing periods are never bridged by a line segment; a gap stays visibly empty.
+
+    :param points: Points of one series, in any order.
+    :returns: Consecutive segments, each sorted by ``period_start``.
+    """
+    ordered = sorted(points, key=lambda point: point.period_start)
+    if len(ordered) < 3:
+        return [ordered] if ordered else []
+    spacings = [(b.period_start - a.period_start).days for a, b in zip(ordered, ordered[1:], strict=False)]
+    threshold = 2 * statistics.median(spacings)
+    segments: list[list[NormalizedPoint]] = [[ordered[0]]]
+    for current, spacing in zip(ordered[1:], spacings, strict=True):
+        if spacing > threshold:
+            segments.append([current])
+        else:
+            segments[-1].append(current)
+    return segments
+
+
+def _footer(result: ComparisonResult) -> str:
+    parts: list[str] = []
+    missing_ratings = {rating_id for rating_id, _ in result.missing}
+    for series in result.series:
+        if not series.points:
+            parts.append(f"{series.rating_id}: no data")
+            continue
+        populations: dict[str, set[int]] = {}
+        for point in series.points:
+            if point.population is not None and point.population_source is not None:
+                populations.setdefault(point.population_source.value, set()).add(point.population)
+        if populations:
+            used = ", ".join(
+                f"{source}({','.join(str(n) for n in sorted(values))})"
+                for source, values in sorted(populations.items())
+            )
+            text = f"{series.rating_id}: n={used}"
+        else:
+            text = f"{series.rating_id}: {series.points[0].derivation_method.split(']')[0]}]"
+        if series.rating_id in missing_ratings:
+            text += " (some languages: no data)"
+        parts.append(text)
+    return " · ".join(parts)
 
 
 class PlotService:
@@ -47,6 +107,84 @@ class PlotService:
         if metric_id == "rank" and invert_rank:
             ax.invert_yaxis()
         fig.tight_layout()
+        if output is None:
+            plt.show()
+        else:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(output)
+        plt.close(fig)
+
+    @staticmethod
+    def render_compare_figure(
+        result: ComparisonResult,
+        *,
+        language_label: str,
+        title: Optional[str],
+        width: float,
+        height: float,
+        dpi: int,
+        markers: bool,
+    ) -> tuple[Figure, Axes]:
+        """Draw derived cross-rating series on one normalized axis (never raw values).
+
+        :returns: The figure and its axes; the caller saves/shows and closes it.
+        """
+        fig, ax = plt.subplots(figsize=(width, height), dpi=dpi)
+        y_label, y_limits = _COMPARE_AXES.get(result.method_id, (f"{result.method_id} (derived)", None))
+        drawn = False
+        for series in result.series:
+            by_language: dict[str, list[NormalizedPoint]] = {}
+            for point in series.points:
+                by_language.setdefault(point.language_id, []).append(point)
+            for language_id, points in by_language.items():
+                label = f"{series.rating_id} ({series.metric_id})"
+                if len(by_language) > 1:
+                    label = f"{label} {language_id}"
+                color: Optional[Any] = None
+                for segment in _split_on_gaps(points):
+                    x_values: Any = [point.period_start for point in segment]
+                    (line,) = ax.plot(
+                        x_values,
+                        [point.score for point in segment],
+                        marker="o" if markers or len(segment) == 1 else None,
+                        label=label if color is None else "_nolegend_",
+                        color=color,
+                    )
+                    color = line.get_color()
+                    drawn = True
+        ax.set_xlabel("Period")
+        ax.set_ylabel(y_label)
+        if y_limits is not None:
+            ax.set_ylim(*y_limits)
+        ax.set_title(title or f"{language_label}: cross-rating comparison (derived: {result.method_id})")
+        if drawn:
+            ax.legend()
+        fig.text(0.01, 0.01, _footer(result), fontsize=7, ha="left", va="bottom")
+        fig.tight_layout(rect=(0, 0.04, 1, 1))
+        return fig, ax
+
+    @staticmethod
+    def plot_compare(
+        result: ComparisonResult,
+        *,
+        language_label: str,
+        output: Optional[Path],
+        title: Optional[str],
+        width: float,
+        height: float,
+        dpi: int,
+        markers: bool,
+    ) -> None:
+        """Render a :class:`ComparisonResult` and save it to ``output`` (or show it)."""
+        fig, _ = PlotService.render_compare_figure(
+            result,
+            language_label=language_label,
+            title=title,
+            width=width,
+            height=height,
+            dpi=dpi,
+            markers=markers,
+        )
         if output is None:
             plt.show()
         else:
