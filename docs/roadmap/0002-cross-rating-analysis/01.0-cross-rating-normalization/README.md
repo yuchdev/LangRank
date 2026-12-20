@@ -2,18 +2,18 @@
 
 **Milestone:** [0002 - Cross-Rating Analysis](/docs/roadmap/0002-cross-rating-analysis/plan.md) ·
 **Spec source:** [plan.md § Task 01.0](/docs/roadmap/0002-cross-rating-analysis/plan.md#task-010---cross-rating-normalization--comparison) ·
-**Category:** analysis · **Status:** ⬜ Not started
+**Category:** analysis · **Status:** ✅ Complete
 
 ## Subtasks
 
 | #  | Subtask                                                                                                                                              | Role          | Depends on | Status         |
 |----|------------------------------------------------------------------------------------------------------------------------------------------------------|---------------|------------|----------------|
-| 01 | [Analysis data access & rank-metric resolution](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/01-analysis-data-access.md) | Python Expert | -          | ⬜ Not started |
-| 02 | [`rank_percentile` normalization method](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/02-rank-percentile.md)             | Python Expert | 01         | ⬜ Not started |
-| 03 | [`ComparisonService`](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/03-comparison-service.md)                              | Python Expert | 01, 02     | ⬜ Not started |
-| 04 | [`plot compare` CLI & derived plot rendering](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/04-plot-compare-cli.md)         | Python Expert | 03         | ⬜ Not started |
-| 05 | [`minmax` / `zscore` methods (deferrable)](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/05-minmax-zscore.md)              | Python Expert | 02         | ⬜ Not started |
-| 06 | [Cross-rating analysis user docs](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/06-docs.md)                                 | Docs Writer   | 04         | ⬜ Not started |
+| 01 | [Analysis data access & rank-metric resolution](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/01-analysis-data-access.md) | Python Expert | -          | ✅ Complete     |
+| 02 | [`rank_percentile` normalization method](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/02-rank-percentile.md)             | Python Expert | 01         | ✅ Complete     |
+| 03 | [`ComparisonService`](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/03-comparison-service.md)                              | Python Expert | 01, 02     | ✅ Complete     |
+| 04 | [`plot compare` CLI & derived plot rendering](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/04-plot-compare-cli.md)         | Python Expert | 03         | ✅ Complete     |
+| 05 | [`minmax` / `zscore` methods (deferrable)](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/05-minmax-zscore.md)              | Python Expert | 02         | ✅ Complete     |
+| 06 | [Cross-rating analysis user docs](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/06-docs.md)                                 | Docs Writer   | 04         | ✅ Complete     |
 
 **Legend:** ✅ Complete · 🔶 In progress / partial · ⬜ Not started
 
@@ -92,15 +92,15 @@ that period), labelled as derived, computed on read and never persisted. Deliver
 
 ## Task exit criteria
 
-- [ ] Every subtask above is ✅ (05 may be deferred).
-- [ ] `langrank plot compare --language python --ratings tiobe,pypl,redmonk --years 10` writes a
+- [x] Every subtask above is ✅ (05 may be deferred).
+- [x] `langrank plot compare --language python --ratings tiobe,pypl,redmonk --years 10` writes a
       plot whose axis, title and legend label the series as derived `rank_percentile`.
-- [ ] `plot compare --normalize none` exits 2 with an explanation; legacy `langrank plot
+- [x] `plot compare --normalize none` exits 2 with an explanation; legacy `langrank plot
       --rating tiobe --metric rank ...` keeps working unchanged.
-- [ ] `rank_percentile` is covered by unit tests against known `(r, n)` inputs, ties, `n = 1`,
+- [x] `rank_percentile` is covered by unit tests against known `(r, n)` inputs, ties, `n = 1`,
       and each `population_source`.
-- [ ] No normalized value is written to SQLite (asserted by a test).
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] No normalized value is written to SQLite (asserted by a test).
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## References
 

@@ -1,7 +1,7 @@
 # Subtask 03.0/03 - `langrank snapshot` CLI
 
 **Task:** [03.0 - Snapshot Comparison](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/README.md) ·
-**Role:** Python Expert · **Depends on:** 02 · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** 02 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -67,9 +67,9 @@ every column's true observation date is printed.
 
 ## Success criteria
 
-- [ ] `langrank snapshot 2020` and `langrank snapshot latest` work in all three formats.
-- [ ] Every non-blank cell's date is recoverable from every format; blanks are never `0`.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] `langrank snapshot 2020` and `langrank snapshot latest` work in all three formats.
+- [x] Every non-blank cell's date is recoverable from every format; blanks are never `0`.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 

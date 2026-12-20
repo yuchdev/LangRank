@@ -1,7 +1,7 @@
 # Subtask 03.0/02 - `SnapshotService`
 
 **Task:** [03.0 - Snapshot Comparison](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/README.md) ·
-**Role:** Python Expert · **Depends on:** 01 · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** 01 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -74,9 +74,9 @@ with explicit blank cells, per-column reference dates, and a deterministic row o
 
 ## Success criteria
 
-- [ ] `SnapshotService.snapshot` produces only stored values or `None` cells, each with its true
+- [x] `SnapshotService.snapshot` produces only stored values or `None` cells, each with its true
       period.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 

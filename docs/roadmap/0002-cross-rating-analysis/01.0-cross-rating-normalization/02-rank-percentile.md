@@ -1,7 +1,7 @@
 # Subtask 01.0/02 - `rank_percentile` Normalization Method
 
 **Task:** [01.0 - Cross-Rating Normalization & Comparison](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/README.md) ·
-**Role:** Python Expert · **Depends on:** 01 · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** 01 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -99,11 +99,11 @@ recorded population `n` and the rule that produced it.
 
 ## Success criteria
 
-- [ ] `rank_percentile_score` and `RankPercentile` exist with the signatures above.
-- [ ] Every `NormalizedPoint` has `is_derived=True`, a non-empty `derivation_method`, and a
+- [x] `rank_percentile_score` and `RankPercentile` exist with the signatures above.
+- [x] Every `NormalizedPoint` has `is_derived=True`, a non-empty `derivation_method`, and a
       `population_source`.
-- [ ] Absent/excluded rows never appear as a `0.0` score.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] Absent/excluded rows never appear as a `0.0` score.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 

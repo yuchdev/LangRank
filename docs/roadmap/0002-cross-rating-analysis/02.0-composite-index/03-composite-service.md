@@ -1,7 +1,7 @@
 # Subtask 02.0/03 - `CompositeService` & Year Alignment
 
 **Task:** [02.0 - Composite Index](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/README.md) ·
-**Role:** Python Expert · **Depends on:** 02, 01.0/03, 03.0/01 · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** 02, 01.0/03, 03.0/01 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -63,9 +63,9 @@ year with the snapshot selection rule, and hand the aligned inputs to `compute_c
 
 ## Success criteria
 
-- [ ] Composite inputs trace to single stored observations (period visible per contribution).
-- [ ] 01.0/03 tests still pass unchanged after the helper extraction.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] Composite inputs trace to single stored observations (period visible per contribution).
+- [x] 01.0/03 tests still pass unchanged after the helper extraction.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 

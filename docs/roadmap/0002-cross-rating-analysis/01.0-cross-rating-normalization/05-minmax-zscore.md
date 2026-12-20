@@ -1,7 +1,7 @@
 # Subtask 01.0/05 - `minmax` / `zscore` Methods (Deferrable)
 
 **Task:** [01.0 - Cross-Rating Normalization & Comparison](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/README.md) ·
-**Role:** Python Expert · **Depends on:** 02 · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** 02 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -57,9 +57,9 @@ Add the two "later, additive" value-metric normalizations named in plan.md, regi
 
 ## Success criteria
 
-- [ ] `--normalize minmax|zscore` accepted by `plot compare`; `rank_percentile` output unchanged
+- [x] `--normalize minmax|zscore` accepted by `plot compare`; `rank_percentile` output unchanged
       (its tests still pass untouched).
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 

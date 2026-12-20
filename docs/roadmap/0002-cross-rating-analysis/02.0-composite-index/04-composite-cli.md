@@ -1,7 +1,7 @@
 # Subtask 02.0/04 - `langrank composite` CLI
 
 **Task:** [02.0 - Composite Index](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/README.md) ·
-**Role:** Python Expert · **Depends on:** 03 · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** 03 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -74,10 +74,10 @@ formats that make the derived nature and the per-source contributions impossible
 
 ## Success criteria
 
-- [ ] `langrank composite --ratings tiobe,pypl,redmonk,stackoverflow-survey --metric rank
+- [x] `langrank composite --ratings tiobe,pypl,redmonk,stackoverflow-survey --metric rank
       --normalize rank-percentile --weights 1,1,1,2 --missing require-all` runs on bundled data.
-- [ ] Omitting any ingredient is a usage error.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] Omitting any ingredient is a usage error.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 

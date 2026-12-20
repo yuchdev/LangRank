@@ -1,7 +1,7 @@
 # Subtask 01.0/06 - Cross-Rating Analysis User Docs
 
 **Task:** [01.0 - Cross-Rating Normalization & Comparison](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/README.md) ·
-**Role:** Docs Writer · **Depends on:** 04 · **Status:** ⬜ Not started
+**Role:** Docs Writer · **Depends on:** 04 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -46,8 +46,8 @@ extend, so the semantics of `n`, top-N lists and derived labelling are documente
 
 ## Success criteria
 
-- [ ] `docs/cross-rating-analysis.md` exists with the six headings above.
-- [ ] `python3 scripts/check_doc_links.py docs/` reports no new problems.
+- [x] `docs/cross-rating-analysis.md` exists with the six headings above.
+- [x] `python3 scripts/check_doc_links.py docs/` reports no new problems.
 
 ## Constraints
 

@@ -1,7 +1,7 @@
 # Subtask 01.0/01 - Analysis Data Access & Rank-Metric Resolution
 
 **Task:** [01.0 - Cross-Rating Normalization & Comparison](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/README.md) ·
-**Role:** Python Expert · **Depends on:** - · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** - · **Status:** ✅ Complete
 
 ## Goal
 
@@ -97,11 +97,11 @@ test fixture every Milestone 0002 subtask uses.
 
 ## Success criteria
 
-- [ ] `AnalysisRow` and `Database.query_analysis_rows` exist; `QueryRow` is byte-for-byte unchanged.
-- [ ] `resolve_rank_metric` returns `tiobe-rank`, `pypl-rank`, `redmonk-rank`,
+- [x] `AnalysisRow` and `Database.query_analysis_rows` exist; `QueryRow` is byte-for-byte unchanged.
+- [x] `resolve_rank_metric` returns `tiobe-rank`, `pypl-rank`, `redmonk-rank`,
       `stackoverflow-survey-rank`, `rank` for the five registered providers.
-- [ ] `multi_rating_database` fixture is available to all tests and needs no network.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] `multi_rating_database` fixture is available to all tests and needs no network.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 

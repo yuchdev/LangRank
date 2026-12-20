@@ -1,7 +1,7 @@
 # Subtask 01.0/03 - `ComparisonService`
 
 **Task:** [01.0 - Cross-Rating Normalization & Comparison](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/README.md) ·
-**Role:** Python Expert · **Depends on:** 01, 02 · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** 01, 02 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -77,10 +77,10 @@ explicit gaps.
 
 ## Success criteria
 
-- [ ] `ComparisonService.compare` returns per-rating derived series using `QueryService` window
+- [x] `ComparisonService.compare` returns per-rating derived series using `QueryService` window
       resolution and full-population normalization.
-- [ ] Missing data is reported in `missing`, never filled.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] Missing data is reported in `missing`, never filled.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 
