@@ -50,6 +50,9 @@ class NormalizationOptions:
             )
         if self.common_top_n is not None and self.common_top_n < 1:
             raise AnalysisError("--common-top must be positive.")
+        for rating_id, population in self.population_overrides.items():
+            if population < 1:
+                raise AnalysisError(f"--rank-population for {rating_id} must be positive; got {population}.")
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,8 @@ class NormalizedPoint:
     source_is_derived: bool
     source_url: str
     is_derived: bool = True
+    parser_version: str = ""
+    source_document_id: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready dict (ISO dates, enum values as strings)."""
@@ -96,6 +101,8 @@ class NormalizedPoint:
             "derivation_method": self.derivation_method,
             "source_is_derived": self.source_is_derived,
             "source_url": self.source_url,
+            "parser_version": self.parser_version,
+            "source_document_id": self.source_document_id,
         }
 
 
@@ -114,3 +121,4 @@ class NormalizationResult:
     points: list[NormalizedPoint]
     excluded: list[ExcludedRow]
     warnings: list[str]
+    periods: tuple[date, ...] = ()

@@ -7,6 +7,7 @@ then the requested languages are picked out. Read-only against SQLite.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Optional
@@ -22,7 +23,7 @@ from langrank.analysis.models import (
 from langrank.analysis.normalization import NormalizationMethod, get_normalization_method
 from langrank.db.repository import Database
 from langrank.errors import AnalysisError
-from langrank.models import QueryFilters
+from langrank.models import MetricDefinition, ProviderMetadata, QueryFilters
 from langrank.services.query import QueryService
 
 #: Languages PYPL folds into its combined ``c-cpp`` category.
@@ -53,6 +54,7 @@ class ComparisonSeries:
     metric_id: str
     window: Window
     points: list[NormalizedPoint]
+    periods: tuple[date, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -66,28 +68,58 @@ class ComparisonResult:
     missing: list[tuple[str, str]]
 
 
-def resolve_metric(database: Database, rating_id: str, method: NormalizationMethod, override: Optional[str]) -> str:
+def rating_definitions(
+    database: Database,
+    rating_id: str,
+    provider_metadata: Optional[Mapping[str, ProviderMetadata]] = None,
+) -> tuple[list[MetricDefinition], Optional[str]]:
+    """Return stored definitions, falling back only when the rating is unfetched."""
+    stored_rating = database.get_rating(rating_id)
+    if stored_rating is not None:
+        return database.list_metrics(rating_id), str(stored_rating["default_metric"])
+    metadata = (provider_metadata or {}).get(rating_id)
+    if metadata is None:
+        return [], None
+    return metadata.metrics, metadata.default_metric
+
+
+def resolve_metric(
+    database: Database,
+    rating_id: str,
+    method: NormalizationMethod,
+    override: Optional[str],
+    provider_metadata: Optional[Mapping[str, ProviderMetadata]] = None,
+) -> str:
     """Resolve the metric a method should read for ``rating_id`` (rank or value kind).
 
     :param database: Source of metric definitions and the rating's default metric.
     :param rating_id: Rating to resolve.
     :param method: Normalization method; its ``applies_to`` selects rank vs value metrics.
     :param override: Explicit metric id from ``--metric-map``.
+    :param provider_metadata: Optional metadata for unfetched ratings only.
     :returns: The metric id to read.
     """
-    metrics = database.list_metrics(rating_id)
+    metrics, default_metric = rating_definitions(database, rating_id, provider_metadata)
     if method.applies_to is MetricKind.VALUE:
-        rating = database.get_rating(rating_id)
-        default_metric = str(rating["default_metric"]) if rating is not None else ""
-        return resolve_value_metric(rating_id, metrics, default_metric, override)
+        return resolve_value_metric(rating_id, metrics, default_metric or "", override)
     return resolve_rank_metric(rating_id, metrics, override)
 
 
-def validate_ratings(database: Database, rating_ids: list[str], metric_overrides: dict[str, str]) -> None:
+def validate_ratings(
+    database: Database,
+    rating_ids: list[str],
+    metric_overrides: dict[str, str],
+    provider_metadata: Optional[Mapping[str, ProviderMetadata]] = None,
+) -> None:
     """Reject duplicate or unknown ratings and overrides for ratings not requested."""
     if len(set(rating_ids)) != len(rating_ids):
         raise AnalysisError(f"Duplicate ratings in request: {', '.join(rating_ids)}.")
-    unknown = [rating_id for rating_id in rating_ids if database.get_rating(rating_id) is None]
+    available_metadata = provider_metadata or {}
+    unknown = [
+        rating_id
+        for rating_id in rating_ids
+        if database.get_rating(rating_id) is None and rating_id not in available_metadata
+    ]
     if unknown:
         raise AnalysisError(
             f"Unknown or never-fetched rating(s): {', '.join(unknown)}. Run 'langrank fetch <rating>' first."
@@ -116,15 +148,27 @@ def normalize_rating(
     return method.normalize(rows, options)
 
 
-def with_orientation(database: Database, options: NormalizationOptions, rating_ids: list[str]) -> NormalizationOptions:
+def with_orientation(
+    database: Database,
+    options: NormalizationOptions,
+    rating_ids: list[str],
+    provider_metadata: Optional[Mapping[str, ProviderMetadata]] = None,
+) -> NormalizationOptions:
     """Add lower-is-better metrics (from metric definitions) to ``inverted_metrics``."""
     inverted = {
         metric.id
         for rating_id in rating_ids
-        for metric in database.list_metrics(rating_id)
+        for metric in rating_definitions(database, rating_id, provider_metadata)[0]
         if not metric.higher_is_better
     }
     return replace(options, inverted_metrics=options.inverted_metrics | frozenset(inverted))
+
+
+def validate_population_overrides(options: NormalizationOptions, rating_ids: list[str]) -> None:
+    """Reject population overrides for ratings outside the current analysis."""
+    stray = sorted(set(options.population_overrides) - set(rating_ids))
+    if stray:
+        raise AnalysisError(f"--rank-population names rating(s) not in --ratings: {', '.join(stray)}.")
 
 
 def resolve_rating_window(
@@ -145,9 +189,10 @@ def resolve_rating_window(
 class ComparisonService:
     """Orchestrates metric resolution, window resolution and normalization per rating."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, provider_metadata: Optional[Mapping[str, ProviderMetadata]] = None) -> None:
         self._database = database
         self._query = QueryService(database)
+        self._provider_metadata = provider_metadata or {}
 
     def compare(self, request: ComparisonRequest) -> ComparisonResult:
         """Compare languages across ratings using one explicit normalization method.
@@ -162,16 +207,23 @@ class ComparisonService:
             raise AnalysisError("Cross-rating comparison needs at least one language.")
         if request.since is not None and request.until is not None and request.since > request.until:
             raise AnalysisError(f"--since {request.since} is after --until {request.until}.")
-        validate_ratings(self._database, request.rating_ids, request.metric_overrides)
+        validate_ratings(self._database, request.rating_ids, request.metric_overrides, self._provider_metadata)
+        validate_population_overrides(request.options, request.rating_ids)
         method = get_normalization_method(request.method)
-        options = with_orientation(self._database, request.options, request.rating_ids)
+        options = with_orientation(self._database, request.options, request.rating_ids, self._provider_metadata)
         wanted = set(request.language_ids)
         series: list[ComparisonSeries] = []
         excluded: list[ExcludedRow] = []
         warnings: list[str] = []
         missing: list[tuple[str, str]] = []
         for rating_id in request.rating_ids:
-            metric_id = resolve_metric(self._database, rating_id, method, request.metric_overrides.get(rating_id))
+            metric_id = resolve_metric(
+                self._database,
+                rating_id,
+                method,
+                request.metric_overrides.get(rating_id),
+                self._provider_metadata,
+            )
             window = self.resolve_window(rating_id, metric_id, request.since, request.until, request.years)
             result = normalize_rating(
                 self._database,
@@ -183,7 +235,28 @@ class ComparisonService:
                 until=window[1],
             )
             points = [point for point in result.points if point.language_id in wanted]
-            series.append(ComparisonSeries(rating_id=rating_id, metric_id=metric_id, window=window, points=points))
+            periods = tuple(
+                sorted(
+                    {
+                        row.period_start
+                        for row in self._database.query_analysis_rows(
+                            rating_id=rating_id,
+                            metric_id=metric_id,
+                            since=window[0],
+                            until=window[1],
+                        )
+                    }
+                )
+            )
+            series.append(
+                ComparisonSeries(
+                    rating_id=rating_id,
+                    metric_id=metric_id,
+                    window=window,
+                    points=points,
+                    periods=periods,
+                )
+            )
             warnings.extend(result.warnings)
             excluded.extend(item for item in result.excluded if item.row.language_id in wanted)
             present = {point.language_id for point in points}

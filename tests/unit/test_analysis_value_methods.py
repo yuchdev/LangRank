@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from _analysis_factory import make_row
 
@@ -58,6 +60,26 @@ def test_value_methods_reject_rank_rows() -> None:
     for method in (MinMax(), ZScore()):
         with pytest.raises(AnalysisError, match="value metrics only"):
             method.normalize([make_row("a", rank=1)], DEFAULTS)
+
+
+def test_value_methods_reject_rank_only_population_options() -> None:
+    for method in (MinMax(), ZScore()):
+        with pytest.raises(AnalysisError, match="rank-only options"):
+            method.normalize(_values([1.0, 2.0]), NormalizationOptions(common_top_n=10))
+
+
+def test_value_methods_preserve_source_provenance() -> None:
+    row_a = replace(
+        make_row("a", value=1.0, unit="percent"),
+        parser_version="parser-42",
+        source_document_id="document-2024",
+    )
+    row_b = make_row("b", value=2.0, unit="percent")
+    point = next(p for p in MinMax().normalize([row_a, row_b], DEFAULTS).points if p.language_id == "a")
+    assert point.parser_version == "parser-42"
+    assert point.source_document_id == "document-2024"
+    assert point.to_dict()["parser_version"] == "parser-42"
+    assert point.to_dict()["source_document_id"] == "document-2024"
 
 
 def test_value_methods_registered_without_changing_rank_percentile() -> None:

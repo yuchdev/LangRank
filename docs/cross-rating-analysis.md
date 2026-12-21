@@ -70,6 +70,8 @@ source's full list. They say so in the label (`minmax[population=stored_rows;k=5
 warning. Metrics declared `higher_is_better = false` are negated first
 (`orientation=inverted` in the label). `--metric-map` chooses the value metric when a rating has
 several. Otherwise the provider's default metric is used if it is not a rank.
+`--rank-population` and `--common-top` apply only to rank normalization and are rejected for
+value methods.
 
 ## How n is determined
 
@@ -246,6 +248,8 @@ A rank marked `*` in the table comes from a stored row with `is_derived = true`,
 provider computed it. A footnote names its `derivation_method`. Note that
 `stackoverflow-survey-rank` is provider-computed but currently stored with
 `is_derived = false` (see [Known caveats](#known-caveats)), so it shows no `*`.
+CSV also includes `<rating>_is_derived` and `<rating>_derivation_method` for each cell.
+The sidecar records the stored parser versions used by the selected cells, grouped by rating.
 
 ## Composite index
 
@@ -340,13 +344,16 @@ The year grid is the union of the years in each rating's window, clipped to `--s
   rule. The columns are `year, composite_rank, language, score, sources (k/m), label`, and the
   label is `derived composite` on every row. `--explain` adds an indented row per contribution
   with the rating, normalized score, weight and effective weight, and the metric, source period,
-  raw rank and normalization label. Gaps, dropped languages and warnings follow the table.
+  raw input and normalization label. Gaps, dropped languages and warnings follow the table.
 - **JSON.** The top level has `label`, `spec`, `grid: "year"`, `points`, `gaps`,
   `dropped_languages` and `warnings`. Each point carries `label`, `is_derived`,
   `derivation_method` and its `contributions`. Each contribution includes `source_period_start`,
-  `raw_rank`, `normalized_score`, `normalization_label`, `weight` and `effective_weight`.
+  `raw_rank`, `raw_value`, `normalized_score`, `normalization_label`, `weight`, `effective_weight`,
+  `parser_version` and `source_document_id`.
 - **CSV.** There is one row per point, with `label, year, composite_rank, language_id, score,
   sources_present, sources_total, derivation_method`. For each rating there are also
-  `<rating>_normalized`, `<rating>_source_period` and `<rating>_effective_weight`, which are
-  blank, never `0`, when the rating was not used. With `--output`, the `.metadata.json` sidecar
-  records the full spec, gaps, dropped languages and warnings.
+  `<rating>_metric_id`, `<rating>_normalization_label`, `<rating>_normalized`,
+  `<rating>_source_period`, `<rating>_effective_weight`, `<rating>_parser_version` and
+  `<rating>_source_document_id`, which are blank when the rating was not used. With `--output`,
+  the `.metadata.json` sidecar records the full spec, gaps, dropped languages, warnings and stored
+  parser versions. CSV on stdout reports gaps, dropped languages and warnings on stderr.

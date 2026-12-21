@@ -688,8 +688,7 @@ def plot_compare(
         )
     except AnalysisError as exc:
         raise typer.BadParameter(str(exc)) from exc
-    for rating_id in rating_ids:
-        state.database.upsert_provider_metadata(state.providers.get(rating_id).metadata())
+    metadata = {rating_id: state.providers.get(rating_id).metadata() for rating_id in rating_ids}
     language_ids = _language_ids(state, language, None)
     request = ComparisonRequest(
         language_ids=language_ids,
@@ -701,11 +700,17 @@ def plot_compare(
         until=_parse_date(until, is_end=True),
         years=years,
     )
-    result = ComparisonService(state.database).compare(request)
+    result = ComparisonService(state.database, metadata).compare(request)
     for warning in result.warnings:
         err_console.print(f"[yellow]warning: {escape(warning)}[/yellow]")
     for rating_id, language_id in result.missing:
         err_console.print(f"[yellow]no data: {language_id} has no {result.method_id} points in {rating_id}[/yellow]")
+    for excluded in result.excluded:
+        row = excluded.row
+        err_console.print(
+            f"excluded: {row.language_id} {row.rating_id} {row.period_label}: {excluded.reason}",
+            markup=False,
+        )
     if show_values:
         _render_normalized_points([p for s in result.series for p in s.points], format_name)
     language_row = state.database.find_language(language_ids[0])
@@ -756,6 +761,7 @@ def _snapshot_to_json(table: SnapshotTable) -> dict[str, Any]:
                         "source_url": cell.source_url,
                         "is_derived": cell.is_derived,
                         "derivation_method": cell.derivation_method,
+                        "parser_version": cell.parser_version,
                     }
                     for rating_id, cell in row.cells.items()
                 },
@@ -775,6 +781,8 @@ def _snapshot_to_csv_rows(table: SnapshotTable) -> list[dict[str, str]]:
             cell = row.cells[column.rating_id]
             item[f"{column.rating_id}_rank"] = str(cell.rank) if cell is not None and cell.rank is not None else ""
             item[f"{column.rating_id}_period"] = cell.period_label if cell is not None else ""
+            item[f"{column.rating_id}_is_derived"] = str(cell.is_derived).lower() if cell is not None else ""
+            item[f"{column.rating_id}_derivation_method"] = (cell.derivation_method or "") if cell is not None else ""
         result.append(item)
     return result
 
@@ -827,8 +835,7 @@ def snapshot(
     if format_name not in {"table", "json", "csv"}:
         raise typer.BadParameter("expected 'table', 'json' or 'csv'.", param_hint="--format")
     rating_ids = _split_csv(ratings)
-    for rating_id in rating_ids:
-        state.database.upsert_provider_metadata(state.providers.get(rating_id).metadata())
+    metadata = {rating_id: state.providers.get(rating_id).metadata() for rating_id in rating_ids}
     request = SnapshotRequest(
         target=target,
         rating_ids=rating_ids,
@@ -837,14 +844,16 @@ def snapshot(
         top=top,
         sort_by=sort_by,
     )
-    table = SnapshotService(state.database).snapshot(request)
+    table = SnapshotService(state.database, metadata).snapshot(request)
     if format_name == "json":
         text = json.dumps(_snapshot_to_json(table), indent=2)
     elif format_name == "csv":
         csv_rows = _snapshot_to_csv_rows(table)
         buffer = io.StringIO()
         headers = ["language_id", "display_name"] + [
-            f"{column.rating_id}_{suffix}" for column in table.columns for suffix in ("rank", "period")
+            f"{column.rating_id}_{suffix}"
+            for column in table.columns
+            for suffix in ("rank", "period", "is_derived", "derivation_method")
         ]
         writer = csv.DictWriter(buffer, fieldnames=headers, lineterminator="\n")
         writer.writeheader()
@@ -875,7 +884,12 @@ def snapshot(
         return
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(text, encoding="utf-8")
-    versions = {provider.provider_id: provider.metadata().parser_version for provider in state.providers.all()}
+    versions = {
+        column.rating_id: sorted(
+            {cell.parser_version for row in table.rows if (cell := row.cells[column.rating_id]) is not None}
+        )
+        for column in table.columns
+    }
     columns = _snapshot_to_json(table)["columns"]
     write_metadata_sidecar(
         output,
@@ -942,6 +956,8 @@ def _composite_to_json(result: CompositeResult) -> dict[str, Any]:
                         "normalization_label": item.normalization_label,
                         "weight": item.weight,
                         "effective_weight": item.effective_weight,
+                        "parser_version": item.parser_version,
+                        "source_document_id": item.source_document_id,
                     }
                     for item in point.contributions
                 ],
@@ -969,7 +985,15 @@ def _composite_csv_text(result: CompositeResult) -> str:
     ] + [
         f"{rating_id}_{suffix}"
         for rating_id in rating_ids
-        for suffix in ("normalized", "source_period", "effective_weight")
+        for suffix in (
+            "metric_id",
+            "normalization_label",
+            "normalized",
+            "source_period",
+            "effective_weight",
+            "parser_version",
+            "source_document_id",
+        )
     ]
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=headers, lineterminator="\n")
@@ -988,9 +1012,13 @@ def _composite_csv_text(result: CompositeResult) -> str:
         contributions = {item.rating_id: item for item in point.contributions}
         for rating_id in rating_ids:
             item = contributions.get(rating_id)
+            row[f"{rating_id}_metric_id"] = "" if item is None else item.metric_id
+            row[f"{rating_id}_normalization_label"] = "" if item is None else item.normalization_label
             row[f"{rating_id}_normalized"] = "" if item is None else f"{item.normalized_score:.6f}"
             row[f"{rating_id}_source_period"] = "" if item is None else item.source_period_label
             row[f"{rating_id}_effective_weight"] = "" if item is None else f"{item.effective_weight:.6f}"
+            row[f"{rating_id}_parser_version"] = "" if item is None else item.parser_version
+            row[f"{rating_id}_source_document_id"] = "" if item is None else item.source_document_id or ""
         writer.writerow(row)
     return buffer.getvalue()
 
@@ -1012,7 +1040,7 @@ def _print_composite_table(result: CompositeResult, target: Console, explain: bo
         )
         if explain:
             for item in point.contributions:
-                raw = item.raw_rank if item.raw_rank is not None else item.raw_value
+                raw = item.raw_rank if result.spec.method_id == "rank_percentile" else item.raw_value
                 table.add_row(
                     "",
                     "",
@@ -1072,8 +1100,7 @@ def composite(
         raise typer.BadParameter(str(exc)) from exc
     if format_name not in {"table", "json", "csv"}:
         raise typer.BadParameter("expected 'table', 'json' or 'csv'.", param_hint="--format")
-    for rating_id in spec.rating_ids:
-        state.database.upsert_provider_metadata(state.providers.get(rating_id).metadata())
+    metadata = {rating_id: state.providers.get(rating_id).metadata() for rating_id in spec.rating_ids}
     request = CompositeRequest(
         spec=spec,
         language_ids=_language_ids(state, languages, None),
@@ -1083,7 +1110,7 @@ def composite(
         years=years,
         options=options,
     )
-    result = CompositeService(state.database).compute(request)
+    result = CompositeService(state.database, metadata).compute(request)
     if format_name == "table":
         if output is None:
             _print_composite_table(result, console, explain)
@@ -1097,10 +1124,32 @@ def composite(
     if output is None:
         typer.echo(text, nl=not text.endswith("\n"))
         err_console.print(f"{_COMPOSITE_BANNER}: {result.spec.describe()}", markup=False)
+        if format_name == "csv":
+            for gap in result.gaps:
+                err_console.print(
+                    f"gap: {gap.language_id} {gap.year}: missing {', '.join(gap.missing_ratings)} ({gap.reason})",
+                    markup=False,
+                )
+            if result.dropped_languages:
+                err_console.print(
+                    f"dropped languages (drop-language): {', '.join(result.dropped_languages)}", markup=False
+                )
+            for warning in result.warnings:
+                err_console.print(f"warning: {warning}", markup=False)
         return
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(text, encoding="utf-8")
-    versions = {provider.provider_id: provider.metadata().parser_version for provider in state.providers.all()}
+    versions = {
+        rating_id: sorted(
+            {
+                item.parser_version
+                for point in result.points
+                for item in point.contributions
+                if item.rating_id == rating_id
+            }
+        )
+        for rating_id in result.spec.rating_ids
+    }
     write_metadata_sidecar(
         output,
         {

@@ -144,3 +144,136 @@ def test_plot_compare_show_values_table_keeps_bracketed_label(fetched: list[str]
     result = runner.invoke(app, [*fetched, *args, "--output", str(tmp_path / "x.png")], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
     assert "rank_percentile[n=5;n_source=max_rank]" in result.stdout
+
+
+def test_plot_compare_reports_excluded_periods_on_stderr(fetched: list[str], tmp_path: Path) -> None:
+    with sqlite3.connect(tmp_path / "langrank.sqlite") as connection:
+        connection.execute(
+            "UPDATE observations SET rank = 2 WHERE rating_id = 'tiobe' AND language_id = 'python' "
+            "AND period_label = '2025-12'"
+        )
+    args = [
+        "plot",
+        "compare",
+        "--language",
+        "python",
+        "--ratings",
+        "tiobe,pypl",
+        "--common-top",
+        "1",
+        "--show-values",
+        "--format",
+        "json",
+        "--output",
+        str(tmp_path / "x.png"),
+    ]
+    result = runner.invoke(app, [*fetched, *args])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)
+    assert "excluded: python tiobe 2025-12" in result.stderr
+
+
+def test_plot_compare_json_preserves_stored_provenance(fetched: list[str], tmp_path: Path) -> None:
+    with sqlite3.connect(tmp_path / "langrank.sqlite") as connection:
+        connection.execute(
+            "UPDATE observations SET parser_version = 'old-parser', source_document_id = 'old-document' "
+            "WHERE rating_id = 'tiobe'"
+        )
+    result = runner.invoke(
+        app,
+        [
+            *fetched,
+            "plot",
+            "compare",
+            "--ratings",
+            "tiobe,pypl",
+            "--language",
+            "python",
+            "--years",
+            "1",
+            "--show-values",
+            "--format",
+            "json",
+            "--output",
+            str(tmp_path / "x.png"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    points = [point for point in json.loads(result.stdout) if point["rating_id"] == "tiobe"]
+    assert points
+    assert all(
+        point["parser_version"] == "old-parser" and point["source_document_id"] == "old-document" for point in points
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["snapshot", "2020", "--ratings", "tiobe,pypl", "--languages", "python", "--top", "1"],
+        ["plot", "compare", "--ratings", "tiobe,pypl", "--language", "not-a-language"],
+        [
+            "composite",
+            "--ratings",
+            "tiobe,pypl",
+            "--metric",
+            "rank",
+            "--normalize",
+            "rank-percentile",
+            "--weights",
+            "1,1",
+            "--missing",
+            "require-all",
+            "--languages",
+            "not-a-language",
+        ],
+    ],
+)
+def test_analysis_commands_do_not_overwrite_metadata(fetched: list[str], tmp_path: Path, command: list[str]) -> None:
+    with sqlite3.connect(tmp_path / "langrank.sqlite") as connection:
+        connection.execute("UPDATE metrics SET higher_is_better = 0 WHERE id = 'tiobe-rating'")
+        before = connection.execute("SELECT * FROM metrics ORDER BY id").fetchall()
+    result = runner.invoke(app, [*fetched, *command])
+    assert result.exit_code != 0
+    with sqlite3.connect(tmp_path / "langrank.sqlite") as connection:
+        assert connection.execute("SELECT * FROM metrics ORDER BY id").fetchall() == before
+
+
+def test_unfetched_ratings_resolve_without_persisting_metadata(tmp_path: Path) -> None:
+    base = _base(tmp_path)
+    result = runner.invoke(app, [*base, "snapshot", "2020", "--ratings", "tiobe,pypl", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    assert len(json.loads(result.stdout)["columns"]) == 2
+    with sqlite3.connect(tmp_path / "langrank.sqlite") as connection:
+        assert connection.execute("SELECT COUNT(*) FROM ratings").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM metrics").fetchone()[0] == 0
+
+
+def test_successful_analysis_preserves_stored_metric_orientation(fetched: list[str], tmp_path: Path) -> None:
+    with sqlite3.connect(tmp_path / "langrank.sqlite") as connection:
+        connection.execute("UPDATE metrics SET higher_is_better = 0 WHERE id = 'tiobe-rating'")
+    result = runner.invoke(
+        app,
+        [
+            *fetched,
+            "plot",
+            "compare",
+            "--ratings",
+            "tiobe,pypl",
+            "--language",
+            "python",
+            "--normalize",
+            "minmax",
+            "--years",
+            "1",
+            "--show-values",
+            "--format",
+            "json",
+            "--output",
+            str(tmp_path / "value.png"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    points = json.loads(result.stdout)
+    assert all("inverted" in point["derivation_method"] for point in points if point["rating_id"] == "tiobe")
+    with sqlite3.connect(tmp_path / "langrank.sqlite") as connection:
+        assert connection.execute("SELECT higher_is_better FROM metrics WHERE id = 'tiobe-rating'").fetchone()[0] == 0

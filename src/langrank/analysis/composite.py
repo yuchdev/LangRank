@@ -180,6 +180,8 @@ class Contribution:
     normalization_label: str
     weight: float
     effective_weight: float
+    parser_version: str = ""
+    source_document_id: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -223,7 +225,12 @@ class CompositeResult:
 def _weighted(
     spec: CompositeSpec, points: Mapping[str, NormalizedPoint], used: Sequence[str]
 ) -> Optional[tuple[float, tuple[Contribution, ...]]]:
-    total = sum(spec.weights[rating_id] for rating_id in used)
+    used_weights = [spec.weights[rating_id] for rating_id in used]
+    scale = max(used_weights, default=0.0)
+    if scale == 0:
+        return None
+    scaled_weights = [weight / scale for weight in used_weights]
+    total = math.fsum(scaled_weights)
     if total == 0:
         return None
     contributions = tuple(
@@ -237,11 +244,13 @@ def _weighted(
             normalized_score=points[rating_id].score,
             normalization_label=points[rating_id].derivation_method,
             weight=spec.weights[rating_id],
-            effective_weight=spec.weights[rating_id] / total,
+            effective_weight=scaled_weight / total,
+            parser_version=points[rating_id].parser_version,
+            source_document_id=points[rating_id].source_document_id,
         )
-        for rating_id in used
+        for rating_id, scaled_weight in zip(used, scaled_weights, strict=True)
     )
-    score = sum(item.weight * item.normalized_score for item in contributions) / total
+    score = math.fsum(contribution.normalized_score * contribution.effective_weight for contribution in contributions)
     return score, contributions
 
 

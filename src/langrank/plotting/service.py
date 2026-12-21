@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import statistics
+from bisect import bisect_right
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
@@ -22,20 +23,33 @@ _COMPARE_AXES: dict[str, tuple[str, Optional[tuple[float, float]]]] = {
 }
 
 
-def _split_on_gaps(points: Sequence[NormalizedPoint]) -> list[list[NormalizedPoint]]:
-    """Split a series wherever a gap exceeds twice its median period spacing.
+def _split_on_gaps(points: Sequence[NormalizedPoint], periods: Sequence[date] = ()) -> list[list[NormalizedPoint]]:
+    """Split a series at missing publications in the rating's full timeline.
 
-    Missing periods are never bridged by a line segment; a gap stays visibly empty.
+    Without a timeline, use twice the median point spacing as a legacy heuristic.
 
     :param points: Points of one series, in any order.
+    :param periods: All published periods, including those excluded from normalization.
     :returns: Consecutive segments, each sorted by ``period_start``.
     """
     ordered = sorted(points, key=lambda point: point.period_start)
-    if len(ordered) < 3:
+    if len(ordered) < 2:
         return [ordered] if ordered else []
+    if periods:
+        timeline = sorted(set(periods))
+        segments: list[list[NormalizedPoint]] = [[ordered[0]]]
+        for previous, current in zip(ordered, ordered[1:], strict=False):
+            next_index = bisect_right(timeline, previous.period_start)
+            if next_index < len(timeline) and timeline[next_index] < current.period_start:
+                segments.append([current])
+            else:
+                segments[-1].append(current)
+        return segments
+    if len(ordered) < 3:
+        return [ordered]
     spacings = [(b.period_start - a.period_start).days for a, b in zip(ordered, ordered[1:], strict=False)]
     threshold = 2 * statistics.median(spacings)
-    segments: list[list[NormalizedPoint]] = [[ordered[0]]]
+    segments = [[ordered[0]]]
     for current, spacing in zip(ordered[1:], spacings, strict=True):
         if spacing > threshold:
             segments.append([current])
@@ -142,7 +156,7 @@ class PlotService:
                 if len(by_language) > 1:
                     label = f"{label} {language_id}"
                 color: Optional[Any] = None
-                for segment in _split_on_gaps(points):
+                for segment in _split_on_gaps(points, series.periods):
                     x_values: Any = [point.period_start for point in segment]
                     (line,) = ax.plot(
                         x_values,

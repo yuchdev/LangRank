@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from typing import Any, Optional
 
@@ -113,3 +114,23 @@ def test_composite_points_carry_label_and_contributions() -> None:
     assert len(point.contributions) == point.sources_present == 2
     assert all(c.normalization_label.startswith("rank_percentile[") for c in point.contributions)
     assert point.contributions[0].source_period_label == "2024-01-01"
+
+
+def test_composite_contributions_preserve_source_provenance() -> None:
+    point_a = replace(_point("py", "a", 1.0), parser_version="parser-42", source_document_id="document-a")
+    point_b = replace(_point("py", "b", 0.5), parser_version="parser-43", source_document_id="document-b")
+    inputs = {("py", 2024): {"a": point_a, "b": point_b}}
+    result = _run(_spec(), inputs, ["py"])
+    (point,) = result.points
+    assert [(c.parser_version, c.source_document_id) for c in point.contributions] == [
+        ("parser-42", "document-a"),
+        ("parser-43", "document-b"),
+    ]
+
+
+def test_composite_huge_weights_are_safe() -> None:
+    spec = _spec(ratings="a,b", weights="1e308,1e308", missing="require-all")
+    result = _run(spec, _inputs(py={"a": 1.0, "b": 0.0}), ["py"])
+    (point,) = result.points
+    assert point.score == pytest.approx(0.5)
+    assert [c.effective_weight for c in point.contributions] == pytest.approx([0.5, 0.5])

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import date
+
 import pytest
 from _analysis_factory import make_row
 
@@ -127,6 +130,28 @@ def test_rank_percentile_output_order_is_deterministic() -> None:
     ]
     points = METHOD.normalize(rows, DEFAULTS).points
     assert [(point.rating_id, point.language_id) for point in points] == [("pypl", "a"), ("tiobe", "b"), ("tiobe", "z")]
+
+
+def test_rank_percentile_preserves_source_provenance() -> None:
+    row = replace(
+        make_row("a", rank=1),
+        parser_version="parser-42",
+        source_document_id="document-2024",
+    )
+    (point,) = METHOD.normalize([row], DEFAULTS).points
+    assert point.parser_version == "parser-42"
+    assert point.source_document_id == "document-2024"
+
+
+def test_normalization_periods_include_excluded_rows() -> None:
+    result = METHOD.normalize(
+        [
+            make_row("a", rank=1, period_start=date(2024, 1, 1)),
+            make_row("b", rank=25, period_start=date(2025, 1, 1)),
+        ],
+        NormalizationOptions(common_top_n=20),
+    )
+    assert result.periods == (date(2024, 1, 1), date(2025, 1, 1))
 
 
 def test_get_normalization_method_none_is_rejected() -> None:

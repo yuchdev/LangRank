@@ -6,6 +6,7 @@ are shown side by side and never combined, normalized, re-ranked or interpolated
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Optional
@@ -21,6 +22,8 @@ from langrank.analysis.selection import (
 )
 from langrank.db.repository import AnalysisRow, Database
 from langrank.errors import AnalysisError
+from langrank.models import ProviderMetadata
+from langrank.services.comparison import rating_definitions
 
 _PYPL_C_FAMILY = {"c", "c++", "c-cpp"}
 
@@ -55,6 +58,7 @@ class SnapshotCell:
     period_label: str
     period_start: date
     source_url: str
+    parser_version: str
     is_derived: bool
     derivation_method: Optional[str]
 
@@ -85,6 +89,7 @@ def _cell(row: AnalysisRow) -> SnapshotCell:
         period_label=row.period_label,
         period_start=row.period_start,
         source_url=row.source_url,
+        parser_version=row.parser_version,
         is_derived=row.is_derived,
         derivation_method=row.derivation_method,
     )
@@ -93,8 +98,9 @@ def _cell(row: AnalysisRow) -> SnapshotCell:
 class SnapshotService:
     """Builds a language × rating table of stored ranks at one reference period per rating."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, provider_metadata: Optional[Mapping[str, ProviderMetadata]] = None) -> None:
         self._database = database
+        self._provider_metadata = provider_metadata or {}
 
     def snapshot(self, request: SnapshotRequest) -> SnapshotTable:
         """Build the snapshot table.
@@ -113,7 +119,9 @@ class SnapshotService:
         cells_by_rating: dict[str, dict[str, AnalysisRow]] = {}
         for rating_id in rating_ids:
             metric_id = resolve_rank_metric(
-                rating_id, self._database.list_metrics(rating_id), request.metric_overrides.get(rating_id)
+                rating_id,
+                rating_definitions(self._database, rating_id, self._provider_metadata)[0],
+                request.metric_overrides.get(rating_id),
             )
             rows = self._database.query_analysis_rows(rating_id=rating_id, metric_id=metric_id)
             reference = select_reference_period(rows, request.target)
@@ -140,7 +148,11 @@ class SnapshotService:
         if request.rating_ids:
             if len(set(request.rating_ids)) != len(request.rating_ids):
                 raise AnalysisError(f"Duplicate ratings: {', '.join(request.rating_ids)}.")
-            unknown = [rating_id for rating_id in request.rating_ids if self._database.get_rating(rating_id) is None]
+            unknown = [
+                rating_id
+                for rating_id in request.rating_ids
+                if self._database.get_rating(rating_id) is None and rating_id not in self._provider_metadata
+            ]
             if unknown:
                 raise AnalysisError(f"Unknown rating(s): {', '.join(unknown)}.")
             stray = sorted(set(request.metric_overrides) - set(request.rating_ids))
@@ -148,7 +160,11 @@ class SnapshotService:
                 raise AnalysisError(f"--metric-map names rating(s) not in --ratings: {', '.join(stray)}.")
             return list(request.rating_ids)
         selected: list[str] = []
-        for rating in self._database.list_ratings():
+        stored_ratings = self._database.list_ratings()
+        stray = sorted(set(request.metric_overrides) - {str(rating["id"]) for rating in stored_ratings})
+        if stray:
+            raise AnalysisError(f"--metric-map names rating(s) not in --ratings: {', '.join(stray)}.")
+        for rating in stored_ratings:
             rating_id = str(rating["id"])
             if self._database.count_observations(rating_id) == 0:
                 continue

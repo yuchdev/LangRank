@@ -7,7 +7,8 @@ import pytest
 from langrank.analysis import NormalizationOptions
 from langrank.db import Database
 from langrank.errors import AnalysisError
-from langrank.services.comparison import ComparisonRequest, ComparisonService
+from langrank.models import Granularity, MetricDefinition, ProviderMetadata
+from langrank.services.comparison import ComparisonRequest, ComparisonSeries, ComparisonService, with_orientation
 
 
 def _request(languages: list[str], ratings: list[str], **kwargs: object) -> ComparisonRequest:
@@ -17,6 +18,29 @@ def _request(languages: list[str], ratings: list[str], **kwargs: object) -> Comp
 def _derived_count(database: Database) -> int:
     with database.connect() as connection:
         return int(connection.execute("SELECT COUNT(*) FROM observations WHERE is_derived = 1").fetchone()[0])
+
+
+def _metadata(rating_id: str, metric_id: str, *, higher_is_better: bool = True) -> ProviderMetadata:
+    return ProviderMetadata(
+        provider_id=rating_id,
+        display_name=rating_id,
+        description="test provider",
+        homepage=None,
+        default_metric=metric_id,
+        native_granularity=Granularity.MONTH,
+        caveats=[],
+        metrics=[
+            MetricDefinition(
+                id=metric_id,
+                rating_id=rating_id,
+                display_name=metric_id,
+                unit="rank",
+                higher_is_better=higher_is_better,
+                description="test metric",
+            )
+        ],
+        parser_version="test",
+    )
 
 
 def test_compare_returns_one_derived_series_per_rating(multi_rating_database: Database) -> None:
@@ -29,6 +53,48 @@ def test_compare_returns_one_derived_series_per_rating(multi_rating_database: Da
         assert all(point.is_derived and point.language_id == "python" for point in series.points)
         assert all(0.0 <= point.score <= 1.0 for point in series.points)
     assert not result.missing
+
+
+def test_comparison_periods_keep_full_publication_timeline(multi_rating_database: Database) -> None:
+    result = ComparisonService(multi_rating_database).compare(
+        _request(["rust"], ["tiobe", "redmonk"], options=NormalizationOptions(common_top_n=1))
+    )
+    for series in result.series:
+        rows = multi_rating_database.query_analysis_rows(
+            rating_id=series.rating_id,
+            metric_id=series.metric_id,
+            since=series.window[0],
+            until=series.window[1],
+        )
+        assert series.periods == tuple(sorted({row.period_start for row in rows}))
+        assert series.periods
+        assert series.periods != tuple(sorted({point.period_start for point in series.points}))
+    assert ComparisonSeries("tiobe", "tiobe-rank", (None, None), []).periods == ()
+
+
+def test_compare_rejects_population_overrides_for_unrequested_ratings(multi_rating_database: Database) -> None:
+    request = _request(
+        ["python"],
+        ["tiobe", "redmonk"],
+        options=NormalizationOptions(population_overrides={"pypl": 10}),
+    )
+    with pytest.raises(AnalysisError, match="--rank-population.*not in --ratings"):
+        ComparisonService(multi_rating_database).compare(request)
+
+
+def test_comparison_uses_provider_metadata_only_for_unfetched_ratings(multi_rating_database: Database) -> None:
+    metadata = {
+        "unfetched": _metadata("unfetched", "unfetched-rank", higher_is_better=False),
+        "tiobe": _metadata("tiobe", "stale-tiobe-rank"),
+    }
+    service = ComparisonService(multi_rating_database, provider_metadata=metadata)
+    result = service.compare(_request(["python"], ["tiobe", "unfetched"]))
+    assert result.series[0].metric_id == "tiobe-rank"
+    assert result.series[1].metric_id == "unfetched-rank"
+    options = with_orientation(multi_rating_database, NormalizationOptions(), ["tiobe", "unfetched"], metadata)
+    assert "unfetched-rank" in options.inverted_metrics
+    assert "stale-tiobe-rank" not in options.inverted_metrics
+    assert multi_rating_database.get_rating("unfetched") is None
 
 
 def test_compare_population_uses_all_languages_not_selection(multi_rating_database: Database) -> None:

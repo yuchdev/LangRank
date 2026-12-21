@@ -67,5 +67,52 @@ def test_split_on_gaps_small_inputs() -> None:
     assert len(_split_on_gaps(points)) == 1
 
 
+def test_split_on_gaps_uses_publication_timeline_for_two_points() -> None:
+    dates = _monthly([(2024, 1), (2024, 2), (2024, 3)])
+    rows = [make_row("python", rank=1, period_start=start) for start in (dates[2], dates[0])]
+    points = RankPercentile().normalize(rows, NormalizationOptions()).points
+    segments = _split_on_gaps(points, (dates[2], dates[0], dates[1], dates[1]))
+    assert [[point.period_start for point in segment] for segment in segments] == [[dates[0]], [dates[2]]]
+    assert len(_split_on_gaps(points, (dates[0], dates[2]))) == 1
+
+
+def test_split_on_gaps_uses_timeline_instead_of_spacing() -> None:
+    dates = _monthly([(2024, 1), (2024, 2), (2024, 3), (2024, 4), (2025, 4)])
+    rows = [make_row("python", rank=1, period_start=start) for start in (dates[0], dates[1], dates[3], dates[4])]
+    points = RankPercentile().normalize(rows, NormalizationOptions()).points
+    segments = _split_on_gaps(points, dates)
+    assert [[point.period_start for point in segment] for segment in segments] == [
+        dates[:2],
+        dates[3:],
+    ]
+
+
+def test_plot_compare_breaks_at_missing_publication_and_keeps_legend() -> None:
+    dates = _monthly([(2024, 1), (2024, 2), (2024, 3)])
+    rows = [make_row("python", rank=1, period_start=start) for start in (dates[0], dates[2])]
+    points = RankPercentile().normalize(rows, NormalizationOptions()).points
+    result = ComparisonResult(
+        method_id="rank_percentile",
+        series=[
+            ComparisonSeries(
+                rating_id="tiobe", metric_id="tiobe-rank", window=(None, None), points=points, periods=tuple(dates)
+            )
+        ],
+        excluded=[],
+        warnings=[],
+        missing=[],
+    )
+    fig, ax = PlotService.render_compare_figure(
+        result, language_label="Python", title=None, width=6, height=4, dpi=50, markers=False
+    )
+    try:
+        assert [len(line.get_xdata()) for line in ax.lines] == [1, 1]
+        assert all(line.get_marker() == "o" for line in ax.lines)
+        assert ax.lines[0].get_color() == ax.lines[1].get_color()
+        assert [text.get_text() for text in ax.get_legend().get_texts()] == ["tiobe (tiobe-rank)"]
+    finally:
+        plt.close(fig)
+
+
 def test_footer_lists_each_rating() -> None:
     assert _footer(_result()).startswith("tiobe: n=max_rank(3)")

@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -90,3 +91,36 @@ def test_cli_snapshot_service_error_is_non_zero(base: list[str]) -> None:
     result = runner.invoke(app, [*base, "snapshot", "2020", "--languages", "python", "--top", "3"])
     assert result.exit_code != 0
     assert "either" in str(result.exception)
+
+
+def test_snapshot_csv_preserves_derivation_and_stored_versions(base: list[str], tmp_path: Path) -> None:
+    with sqlite3.connect(tmp_path / "langrank.sqlite") as connection:
+        connection.execute(
+            "UPDATE observations SET is_derived = 1, derivation_method = 'test-method', "
+            "parser_version = CASE language_id WHEN 'python' THEN 'old-a' ELSE 'old-b' END "
+            "WHERE rating_id = 'tiobe' AND period_label = '2020-12' AND language_id IN ('python', 'java')"
+        )
+    output = tmp_path / "snap.csv"
+    result = runner.invoke(
+        app,
+        [
+            *base,
+            "snapshot",
+            "2020",
+            "--languages",
+            "python,java,c++",
+            "--ratings",
+            "tiobe,pypl",
+            "--format",
+            "csv",
+            "--output",
+            str(output),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    rows = {row["language_id"]: row for row in csv.DictReader(io.StringIO(output.read_text()))}
+    assert rows["python"]["tiobe_is_derived"] == "true"
+    assert rows["python"]["tiobe_derivation_method"] == "test-method"
+    assert rows["c++"]["pypl_is_derived"] == ""
+    sidecar = json.loads(output.with_suffix(".metadata.json").read_text())
+    assert set(sidecar["provider_versions"]["tiobe"]) >= {"old-a", "old-b"}

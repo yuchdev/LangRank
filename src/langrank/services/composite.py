@@ -8,7 +8,7 @@ into a year, and nothing is interpolated or persisted.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Optional
@@ -18,10 +18,12 @@ from langrank.analysis.models import NormalizationOptions, NormalizedPoint
 from langrank.analysis.normalization import get_normalization_method
 from langrank.db.repository import Database
 from langrank.errors import AnalysisError
+from langrank.models import ProviderMetadata
 from langrank.services.comparison import (
     normalize_rating,
     resolve_metric,
     resolve_rating_window,
+    validate_population_overrides,
     validate_ratings,
     with_orientation,
 )
@@ -43,33 +45,36 @@ class CompositeRequest:
     options: NormalizationOptions = field(default_factory=NormalizationOptions)
 
 
-def _align_by_year(points: Sequence[NormalizedPoint], years: Sequence[int]) -> dict[tuple[str, int], NormalizedPoint]:
+def _align_by_year(
+    points: Sequence[NormalizedPoint], periods: Sequence[date], years: Sequence[int]
+) -> dict[tuple[str, int], NormalizedPoint]:
     """Pick one point per language per year from a single rating's points.
 
     Same rule as ``select_reference_period`` with a YEAR target: the reference period is
-    the latest normalized ``period_start`` within the year, and a language's point is
-    taken only from that period - never from an earlier month, never an average.
+    the latest published period within the year, even when normalization excluded every
+    row for that period. A language's point is taken only from that period - never from
+    an earlier month, never an average.
     """
     wanted = set(years)
-    by_year: dict[int, list[NormalizedPoint]] = {}
-    for point in points:
-        if point.period_start.year in wanted:
-            by_year.setdefault(point.period_start.year, []).append(point)
+    references: dict[int, date] = {}
+    for period in periods:
+        if period.year in wanted:
+            references[period.year] = max(references.get(period.year, period), period)
     aligned: dict[tuple[str, int], NormalizedPoint] = {}
-    for year, year_points in by_year.items():
-        reference = max(point.period_start for point in year_points)
-        for point in year_points:
-            if point.period_start == reference:
-                aligned[(point.language_id, year)] = point
+    for point in points:
+        year = point.period_start.year
+        if year in references and point.period_start == references[year]:
+            aligned[(point.language_id, year)] = point
     return aligned
 
 
 class CompositeService:
     """Computes an explicit, derived composite index. Read-only."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, provider_metadata: Optional[Mapping[str, ProviderMetadata]] = None) -> None:
         self._database = database
         self._query = QueryService(database)
+        self._provider_metadata = provider_metadata or {}
 
     def compute(self, request: CompositeRequest) -> CompositeResult:
         """Compute composite points for the requested languages on an annual grid.
@@ -85,16 +90,20 @@ class CompositeService:
         if request.since is not None and request.until is not None and request.since > request.until:
             raise AnalysisError(f"--since {request.since} is after --until {request.until}.")
         rating_ids = list(spec.rating_ids)
-        validate_ratings(self._database, rating_ids, {})
+        validate_ratings(self._database, rating_ids, {}, self._provider_metadata)
+        validate_population_overrides(request.options, rating_ids)
         method = get_normalization_method(spec.method)
-        options = with_orientation(self._database, request.options, rating_ids)
+        options = with_orientation(self._database, request.options, rating_ids, self._provider_metadata)
         selector = spec.metric_selector
         warnings: list[str] = []
         per_rating: dict[str, list[NormalizedPoint]] = {}
+        periods_by_rating: dict[str, tuple[date, ...]] = {}
+        source_languages: set[str] = set()
+        display_names: dict[str, str] = {}
         grid: set[int] = set()
         for rating_id in rating_ids:
             override = None if isinstance(selector, str) else selector[rating_id]
-            metric_id = resolve_metric(self._database, rating_id, method, override)
+            metric_id = resolve_metric(self._database, rating_id, method, override, self._provider_metadata)
             since, until = resolve_rating_window(
                 self._query, rating_id, metric_id, request.since, request.until, request.years
             )
@@ -109,7 +118,14 @@ class CompositeService:
             )
             warnings.extend(result.warnings)
             per_rating[rating_id] = result.points
-            data_years = [point.period_start.year for point in result.points]
+            periods_by_rating[rating_id] = result.periods
+            for point in result.points:
+                source_languages.add(point.language_id)
+                display_names.setdefault(point.language_id, point.display_name)
+            for excluded in result.excluded:
+                source_languages.add(excluded.row.language_id)
+                display_names.setdefault(excluded.row.language_id, excluded.row.display_name)
+            data_years = [period.year for period in result.periods]
             if not data_years and (since is None or until is None):
                 continue
             low = since.year if since is not None else min(data_years)
@@ -121,12 +137,9 @@ class CompositeService:
             grid = {year for year in grid if year <= request.until.year}
         years = sorted(grid)
         inputs: dict[tuple[str, int], dict[str, NormalizedPoint]] = {}
-        display_names: dict[str, str] = {}
         for rating_id, points in per_rating.items():
-            for key, point in _align_by_year(points, years).items():
+            for key, point in _align_by_year(points, periods_by_rating[rating_id], years).items():
                 inputs.setdefault(key, {})[rating_id] = point
-                display_names.setdefault(point.language_id, point.display_name)
-        population = sorted({language_id for language_id, _year in inputs})
         for language_id in request.language_ids:
             if language_id not in display_names:
                 language = self._database.find_language(language_id)
@@ -134,10 +147,17 @@ class CompositeService:
         result = compute_composite(
             spec,
             inputs,
-            languages=sorted(set(population) | set(request.language_ids)),
+            languages=sorted(source_languages | set(request.language_ids)),
             years=years,
             display_names=display_names,
         )
+        if request.top is not None:
+            latest = years[-1] if years else None
+            latest_has_points = latest is not None and any(point.year == latest for point in result.points)
+            if latest is None:
+                warnings.append("No composite publication years are available; --top selected no languages.")
+            elif not latest_has_points:
+                warnings.append(f"No composite points for latest year {latest}; --top selected no languages.")
         selected = self._select_languages(request, result, years)
         if selected is not None:
             result = replace(

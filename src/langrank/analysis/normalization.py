@@ -74,6 +74,11 @@ def sort_points(points: list[NormalizedPoint]) -> list[NormalizedPoint]:
     return sorted(points, key=lambda point: (point.rating_id, point.period_start, point.language_id))
 
 
+def publication_periods(rows: Sequence[AnalysisRow]) -> tuple[date, ...]:
+    """Complete published timeline, including periods that produce no normalized point."""
+    return tuple(sorted({row.period_start for row in rows}))
+
+
 def make_point(
     row: AnalysisRow,
     *,
@@ -102,6 +107,8 @@ def make_point(
         derivation_method=chain_derivation(derivation_method, row),
         source_is_derived=row.is_derived,
         source_url=row.source_url,
+        parser_version=row.parser_version,
+        source_document_id=row.source_document_id,
     )
 
 
@@ -174,7 +181,12 @@ class RankPercentile:
                         population_source=source,
                     )
                 )
-        return NormalizationResult(points=sort_points(points), excluded=excluded, warnings=warnings)
+        return NormalizationResult(
+            points=sort_points(points),
+            excluded=excluded,
+            warnings=warnings,
+            periods=publication_periods(rows),
+        )
 
     @staticmethod
     def _resolve_population(
@@ -215,6 +227,10 @@ class _ValueMethod:
         :returns: Derived points, excluded rows with reasons, and warnings.
         :raises AnalysisError: On rank-unit rows.
         """
+        if options.population_overrides or options.common_top_n is not None:
+            raise AnalysisError(
+                f"{self.method_id} is a value-metric method; --rank-population and --common-top are rank-only options."
+            )
         for row in rows:
             if row.unit == "rank":
                 raise AnalysisError(
@@ -250,7 +266,12 @@ class _ValueMethod:
                 make_point(row, score=score, method_id=self.method_id, derivation_method=label)
                 for row, score in zip(valued, scores, strict=True)
             )
-        return NormalizationResult(points=sort_points(points), excluded=excluded, warnings=warnings)
+        return NormalizationResult(
+            points=sort_points(points),
+            excluded=excluded,
+            warnings=warnings,
+            periods=publication_periods(rows),
+        )
 
 
 class MinMax(_ValueMethod):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -109,3 +110,54 @@ def test_cli_composite_top_and_languages(base: list[str]) -> None:
     langs = runner.invoke(app, [*base, *_args(), "--languages", "rust,python", "--format", "json"])
     assert langs.exit_code == 0, langs.output
     assert {p["language_id"] for p in json.loads(langs.stdout)["points"]} == {"rust", "python"}
+
+
+def test_composite_csv_preserves_recipe_provenance_and_diagnostics(base: list[str], tmp_path: Path) -> None:
+    with sqlite3.connect(tmp_path / "langrank.sqlite") as connection:
+        connection.execute(
+            "UPDATE observations SET parser_version = 'historical', source_document_id = 'document-old' "
+            "WHERE rating_id = 'tiobe'"
+        )
+    result = runner.invoke(app, [*base, *_args(), "--format", "csv"])
+    assert result.exit_code == 0, result.output
+    rows = list(csv.DictReader(io.StringIO(result.stdout)))
+    assert rows
+    assert rows[0]["tiobe_metric_id"] == "tiobe-rank"
+    assert rows[0]["tiobe_normalization_label"].startswith("rank_percentile[")
+    assert rows[0]["tiobe_parser_version"] == "historical"
+    assert rows[0]["tiobe_source_document_id"] == "document-old"
+    assert "warning:" in result.stderr
+    assert "gap:" in result.stderr
+    result = runner.invoke(app, [*base, *_args(), "--format", "json"])
+    assert result.exit_code == 0, result.output
+    contribution = next(
+        item for item in json.loads(result.stdout)["points"][0]["contributions"] if item["rating_id"] == "tiobe"
+    )
+    assert contribution["parser_version"] == "historical"
+    assert contribution["source_document_id"] == "document-old"
+    output = tmp_path / "index.csv"
+    result = runner.invoke(app, [*base, *_args(), "--format", "csv", "--output", str(output)])
+    assert result.exit_code == 0, result.output
+    sidecar = json.loads(output.with_suffix(".metadata.json").read_text())
+    assert sidecar["provider_versions"]["tiobe"] == ["historical"]
+
+
+def test_composite_explain_uses_value_for_value_normalization(base: list[str]) -> None:
+    args = _args(
+        **{
+            "--ratings": "tiobe,pypl",
+            "--metric": "tiobe=tiobe-rating,pypl=pypl-share",
+            "--normalize": "minmax",
+            "--weights": "1,1",
+        }
+    )
+    result = runner.invoke(
+        app, [*base, *args, "--languages", "python", "--years", "1", "--explain"], env={"COLUMNS": "300"}
+    )
+    assert result.exit_code == 0, result.output
+    data = runner.invoke(app, [*base, *args, "--languages", "python", "--years", "1", "--format", "json"])
+    assert data.exit_code == 0, data.output
+    contributions = json.loads(data.stdout)["points"][0]["contributions"]
+    for item in contributions:
+        assert item["raw_value"] != item["raw_rank"]
+        assert f"raw {item['raw_value']}" in result.stdout
