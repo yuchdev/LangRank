@@ -2,18 +2,19 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from difflib import get_close_matches
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Optional, cast
 from uuid import uuid4
 
 from langrank.db.migrations import migrate
 from langrank.models import (
     FetchRunStatus,
+    Granularity,
     LanguageAlias,
     MethodologyNote,
     MetricDefinition,
@@ -38,6 +39,34 @@ class QueryRow:
     value: float | None
     unit: str
     source_url: str
+
+
+@dataclass(frozen=True)
+class AnalysisRow:
+    """A provenance-complete observation read for the analysis layer.
+
+    Unlike :class:`QueryRow` (whose shape is frozen because CSV/JSON export serialise
+    it), this row carries parsed dates, granularity, the source row's own derivation
+    flags, and decoded ``metadata_json`` so normalization can stay traceable.
+    """
+
+    rating_id: str
+    metric_id: str
+    language_id: str
+    display_name: str
+    period_start: date
+    period_end: date
+    period_label: str
+    granularity: Granularity
+    rank: Optional[int]
+    value: Optional[float]
+    unit: str
+    source_url: str
+    is_derived: bool
+    derivation_method: Optional[str]
+    parser_version: str
+    source_document_id: Optional[str]
+    metadata_json: dict[str, Any]
 
 
 class Database:
@@ -338,6 +367,74 @@ class Database:
         with self.connect() as connection:
             rows = connection.execute(sql, params).fetchall()
         return [QueryRow(**dict(row)) for row in rows]
+
+    def query_analysis_rows(
+        self,
+        *,
+        rating_id: str,
+        metric_id: str,
+        since: Optional[date] = None,
+        until: Optional[date] = None,
+        language_ids: Sequence[str] = (),
+    ) -> list[AnalysisRow]:
+        """Read provenance-complete rows for exactly one rating and one metric.
+
+        ``since``/``until`` use the same semantics as :meth:`query_rows`
+        (``period_start >= since`` and ``period_end <= until``); window resolution
+        stays in ``QueryService``. Read-only.
+
+        :param rating_id: Rating to read; required so a result never mixes ratings.
+        :param metric_id: Metric to read; required so a result never mixes metrics.
+        :param since: Inclusive lower bound on ``period_start``.
+        :param until: Inclusive upper bound on ``period_end``.
+        :param language_ids: Optional language filter; empty means every language.
+        :returns: Rows ordered by ``period_start, language_id``.
+        """
+        sql = """
+        SELECT o.rating_id, o.metric_id, o.language_id, l.display_name, o.period_start,
+               o.period_end, o.period_label, o.granularity, o.rank, o.value, o.unit,
+               o.source_url, o.is_derived, o.derivation_method, o.parser_version,
+               o.source_document_id, o.metadata_json
+          FROM observations o
+          JOIN languages l ON l.id = o.language_id
+         WHERE o.rating_id = ? AND o.metric_id = ?
+        """
+        params: list[Any] = [rating_id, metric_id]
+        if since:
+            sql += " AND o.period_start >= ?"
+            params.append(since.isoformat())
+        if until:
+            sql += " AND o.period_end <= ?"
+            params.append(until.isoformat())
+        if language_ids:
+            placeholders = ",".join("?" for _ in language_ids)
+            sql += f" AND o.language_id IN ({placeholders})"
+            params.extend(language_ids)
+        sql += " ORDER BY o.period_start, o.language_id"
+        with self.connect() as connection:
+            rows = connection.execute(sql, params).fetchall()
+        return [
+            AnalysisRow(
+                rating_id=row["rating_id"],
+                metric_id=row["metric_id"],
+                language_id=row["language_id"],
+                display_name=row["display_name"],
+                period_start=date.fromisoformat(row["period_start"]),
+                period_end=date.fromisoformat(row["period_end"]),
+                period_label=row["period_label"],
+                granularity=Granularity(row["granularity"]),
+                rank=row["rank"],
+                value=row["value"],
+                unit=row["unit"],
+                source_url=row["source_url"],
+                is_derived=bool(row["is_derived"]),
+                derivation_method=row["derivation_method"],
+                parser_version=row["parser_version"],
+                source_document_id=row["source_document_id"],
+                metadata_json=json.loads(row["metadata_json"]) if row["metadata_json"] else {},
+            )
+            for row in rows
+        ]
 
     def list_ratings(self) -> list[sqlite3.Row]:
         with self.connect() as connection:

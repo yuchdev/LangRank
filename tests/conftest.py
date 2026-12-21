@@ -7,6 +7,9 @@ import pytest
 
 from langrank.config import AppConfig
 from langrank.db import Database
+from langrank.models import FetchRequest
+from langrank.providers import ProviderRegistry
+from langrank.services.fetch import FetchService
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 
@@ -51,3 +54,23 @@ def app_paths(tmp_path: Path) -> AppConfig:
 @pytest.fixture()
 def database(app_paths: AppConfig) -> Database:
     return Database(app_paths.db_path)
+
+
+#: Ratings loaded by ``multi_rating_database`` from bundled CSVs (no network).
+MULTI_RATING_IDS = ("tiobe", "pypl", "redmonk", "stackoverflow-survey")
+
+
+@pytest.fixture()
+def multi_rating_database(tmp_path: Path) -> Database:
+    """A fresh database populated from the bundled CSVs of four ratings.
+
+    Shared by every Milestone 0002 analysis test. Uses only bundled provider data, so
+    it needs no network.
+    """
+    database = Database(tmp_path / "analysis.sqlite")
+    registry = ProviderRegistry(tmp_path / "cache")
+    service = FetchService(database)
+    for rating_id in MULTI_RATING_IDS:
+        summary = service.fetch(registry.get(rating_id), FetchRequest())
+        assert summary.records_inserted > 0, rating_id
+    return database

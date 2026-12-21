@@ -1,7 +1,7 @@
 # Subtask 02.0/05 - Composite Docs
 
 **Task:** [02.0 - Composite Index](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/README.md) ·
-**Role:** Docs Writer · **Depends on:** 04 · **Status:** ⬜ Not started
+**Role:** Docs Writer · **Depends on:** 04 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -43,7 +43,7 @@ ingredient's effect (weights, policy, year alignment) is explained with a worked
 
 ## Success criteria
 
-- [ ] Section present; `python3 scripts/check_doc_links.py docs/` reports no new problems.
+- [x] Section present; `python3 scripts/check_doc_links.py docs/` reports no new problems.
 
 ## Constraints
 

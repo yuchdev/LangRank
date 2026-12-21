@@ -1,7 +1,7 @@
 # Subtask 02.0/02 - Composite Math
 
 **Task:** [02.0 - Composite Index](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/README.md) ·
-**Role:** Python Expert · **Depends on:** 01 · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** 01 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -63,8 +63,8 @@ chosen missing-data policy and recording each cell's full contribution breakdown
 
 ## Success criteria
 
-- [ ] All three policies behave as specified; no imputed values.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] All three policies behave as specified; no imputed values.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 

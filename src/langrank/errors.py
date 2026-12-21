@@ -37,3 +37,7 @@ class UnknownLanguageError(LangRankError):
             joined = "\n  ".join(suggestions)
             message = f"{message}\n\nDid you mean:\n  {joined}"
         super().__init__(message)
+
+
+class AnalysisError(LangRankError):
+    """Raised when a cross-rating analysis request is invalid or cannot be computed."""

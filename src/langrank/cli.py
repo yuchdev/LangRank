@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import calendar
+import csv
+import io
 import json
 import logging
 import sys
@@ -11,13 +13,28 @@ from typing import Annotated, Any, Optional
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 from langrank import __version__
+from langrank.analysis import (
+    DERIVED_COMPOSITE_LABEL,
+    CompositeGap,
+    CompositeResult,
+    CompositeSpec,
+    NormalizationOptions,
+    NormalizedPoint,
+    build_composite_spec,
+    get_normalization_method,
+    parse_int_map,
+    parse_metric_map,
+    parse_snapshot_target,
+)
 from langrank.config import AppConfig, resolve_config
 from langrank.db import Database
 from langrank.db.migrations import SCHEMA_VERSION
-from langrank.errors import LangRankError
+from langrank.errors import AnalysisError, LangRankError
 from langrank.exports.csv_export import export_csv
 from langrank.exports.json_export import (
     export_json_nested,
@@ -28,8 +45,11 @@ from langrank.models import FetchRequest, FetchRunStatus, QueryFilters
 from langrank.plotting.service import PlotService
 from langrank.providers import ProviderRegistry
 from langrank.providers.base import FetchPayload, SupportsRawImport
+from langrank.services.comparison import ComparisonRequest, ComparisonService
+from langrank.services.composite import CompositeRequest, CompositeService
 from langrank.services.fetch import FetchService
 from langrank.services.query import QueryService
+from langrank.services.snapshot import SnapshotRequest, SnapshotService, SnapshotTable
 from langrank.services.status import StatusService
 from langrank.services.validation import ValidationService
 
@@ -37,10 +57,13 @@ app = typer.Typer(help="LangRank CLI", no_args_is_help=True)
 ratings_app = typer.Typer(help="Inspect ratings/providers", invoke_without_command=True)
 languages_app = typer.Typer(help="Inspect canonical languages", invoke_without_command=True)
 export_app = typer.Typer(help="Export observations")
+plot_app = typer.Typer(help="Plot rating history", invoke_without_command=True)
 app.add_typer(ratings_app, name="ratings")
 app.add_typer(languages_app, name="languages")
 app.add_typer(export_app, name="export")
+app.add_typer(plot_app, name="plot")
 console = Console()
+err_console = Console(stderr=True)
 
 
 class AppState:
@@ -132,6 +155,43 @@ def _build_filters(
         top=top,
         top_current=top_current,
     )
+
+
+def _split_csv(value: Optional[str]) -> list[str]:
+    return [item.strip() for item in (value or "").split(",") if item.strip()]
+
+
+def _render_normalized_points(points: list[NormalizedPoint], format_name: str) -> None:
+    """Print derived points; JSON goes to stdout unadorned so it stays machine-readable."""
+    if format_name == "json":
+        typer.echo(json.dumps([point.to_dict() for point in points], indent=2))
+        return
+    table = Table(title="Derived values (not raw source data)")
+    for column in [
+        "rating",
+        "metric",
+        "period",
+        "raw_rank",
+        "raw_value",
+        "n",
+        "n_source",
+        "score",
+        "derivation_method",
+    ]:
+        table.add_column(column, overflow="fold")
+    for point in points:
+        table.add_row(
+            point.rating_id,
+            point.metric_id,
+            point.period_label,
+            "-" if point.raw_rank is None else str(point.raw_rank),
+            "-" if point.raw_value is None else f"{point.raw_value:g}",
+            "-" if point.population is None else str(point.population),
+            point.population_source.value if point.population_source else "-",
+            f"{point.score:.4f}",
+            Text(point.derivation_method),
+        )
+    console.print(table)
 
 
 def _render_rows(rows: list[Any], format_name: str) -> None:
@@ -520,8 +580,8 @@ def export_json_command(
     console.print(f"Wrote {output}")
 
 
-@app.command()
-def plot(
+@plot_app.callback()
+def plot_callback(
     ctx: typer.Context,
     rating: Optional[str] = typer.Option(None, "--rating"),
     metric: str = typer.Option("rating", "--metric"),
@@ -541,6 +601,9 @@ def plot(
     markers: bool = typer.Option(False, "--markers"),
     invert_rank: bool = typer.Option(True, "--invert-rank/--no-invert-rank"),
 ) -> None:
+    """Plot one rating's raw history (or run a sub-command such as 'compare')."""
+    if ctx.invoked_subcommand is not None:
+        return
     state: AppState = ctx.obj
     filters = _build_filters(
         state,
@@ -557,6 +620,13 @@ def plot(
         top_current,
     )
     rows = [row for row in QueryService(state.database).query(filters) if row.metric_id == metric]
+    rating_ids = sorted({row.rating_id for row in rows})
+    if len(rating_ids) > 1:
+        raise LangRankError(
+            "Refusing to plot raw values from several ratings on one axis "
+            f"({', '.join(rating_ids)}): rating axes are not comparable. Use 'langrank plot compare' "
+            "for a normalized cross-rating comparison, or pass --rating."
+        )
     PlotService().plot(
         rows,
         metric_id=metric,
@@ -570,6 +640,529 @@ def plot(
     )
     if output:
         console.print(f"Wrote {output}")
+
+
+@plot_app.command("compare")
+def plot_compare(
+    ctx: typer.Context,
+    language: str = typer.Option(..., "--language", help="Exactly one language to compare"),
+    ratings: str = typer.Option(..., "--ratings", help="Comma-separated ratings (at least two)"),
+    normalize: str = typer.Option("rank-percentile", "--normalize", help="Normalization method; 'none' is not allowed"),
+    metric_map: Optional[str] = typer.Option(None, "--metric-map", help="rating=metric,... overrides"),
+    rank_population: Optional[str] = typer.Option(
+        None, "--rank-population", help="rating=N,... ranked population sizes"
+    ),
+    common_top: Optional[int] = typer.Option(
+        None, "--common-top", min=1, help="Compare positions within a common top N"
+    ),
+    since: Optional[str] = typer.Option(None, "--since"),
+    until: Optional[str] = typer.Option(None, "--until"),
+    years: Optional[int] = typer.Option(None, "--years"),
+    output: Optional[Path] = typer.Option(None, "--output"),
+    title: Optional[str] = typer.Option(None, "--title"),
+    width: float = typer.Option(10.0, "--width"),
+    height: float = typer.Option(6.0, "--height"),
+    dpi: int = typer.Option(100, "--dpi"),
+    markers: bool = typer.Option(True, "--markers/--no-markers"),
+    show_values: bool = typer.Option(False, "--show-values", help="Print the derived values"),
+    format_name: str = typer.Option("table", "--format", help="table or json (for --show-values)"),
+) -> None:
+    """Compare one language across ratings on a normalized, explicitly derived axis."""
+    state: AppState = ctx.obj
+    try:
+        get_normalization_method(normalize)
+    except AnalysisError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--normalize") from exc
+    if format_name not in {"table", "json"}:
+        raise typer.BadParameter("expected 'table' or 'json'.", param_hint="--format")
+    if "," in language:
+        raise typer.BadParameter("exactly one language is supported.", param_hint="--language")
+    rating_ids = _split_csv(ratings)
+    if len(rating_ids) < 2:
+        raise typer.BadParameter("cross-rating comparison needs at least two ratings.", param_hint="--ratings")
+    try:
+        metric_overrides = parse_metric_map(metric_map)
+        options = NormalizationOptions(
+            population_overrides=parse_int_map(rank_population, option_name="--rank-population"),
+            common_top_n=common_top,
+        )
+    except AnalysisError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    metadata = {rating_id: state.providers.get(rating_id).metadata() for rating_id in rating_ids}
+    language_ids = _language_ids(state, language, None)
+    request = ComparisonRequest(
+        language_ids=language_ids,
+        rating_ids=rating_ids,
+        method=normalize,
+        metric_overrides=metric_overrides,
+        options=options,
+        since=_parse_date(since),
+        until=_parse_date(until, is_end=True),
+        years=years,
+    )
+    result = ComparisonService(state.database, metadata).compare(request)
+    for warning in result.warnings:
+        err_console.print(f"[yellow]warning: {escape(warning)}[/yellow]")
+    for rating_id, language_id in result.missing:
+        err_console.print(f"[yellow]no data: {language_id} has no {result.method_id} points in {rating_id}[/yellow]")
+    for excluded in result.excluded:
+        row = excluded.row
+        err_console.print(
+            f"excluded: {row.language_id} {row.rating_id} {row.period_label}: {excluded.reason}",
+            markup=False,
+        )
+    if show_values:
+        _render_normalized_points([p for s in result.series for p in s.points], format_name)
+    language_row = state.database.find_language(language_ids[0])
+    language_label = str(language_row["display_name"]) if language_row is not None else language_ids[0]
+    PlotService().plot_compare(
+        result,
+        language_label=language_label,
+        output=output,
+        title=title,
+        width=width,
+        height=height,
+        dpi=dpi,
+        markers=markers,
+    )
+    if output:
+        err_console.print(f"Wrote {output}")
+
+
+_SNAPSHOT_RULE = "Cells are stored observations at each column's reference period; blanks are not filled."
+
+
+def _snapshot_to_json(table: SnapshotTable) -> dict[str, Any]:
+    """Serialise a snapshot; blank cells are ``null`` and every cell keeps its true date."""
+    return {
+        "target": {"kind": table.target.kind.value, "year": table.target.year},
+        "columns": [
+            {
+                "rating_id": column.rating_id,
+                "metric_id": column.metric_id,
+                "period_label": column.reference.period_label if column.reference else None,
+                "period_start": column.reference.period_start.isoformat() if column.reference else None,
+                "date_note": column.reference.date_note if column.reference else None,
+            }
+            for column in table.columns
+        ],
+        "rows": [
+            {
+                "language_id": row.language_id,
+                "display_name": row.display_name,
+                "cells": {
+                    rating_id: None
+                    if cell is None
+                    else {
+                        "rank": cell.rank,
+                        "value": cell.value,
+                        "period_label": cell.period_label,
+                        "period_start": cell.period_start.isoformat(),
+                        "source_url": cell.source_url,
+                        "is_derived": cell.is_derived,
+                        "derivation_method": cell.derivation_method,
+                        "parser_version": cell.parser_version,
+                    }
+                    for rating_id, cell in row.cells.items()
+                },
+            }
+            for row in table.rows
+        ],
+        "notes": table.notes,
+    }
+
+
+def _snapshot_to_csv_rows(table: SnapshotTable) -> list[dict[str, str]]:
+    """One dict per language with ``<rating>_rank``/``<rating>_period``; blanks are ``""``, never ``0``."""
+    result: list[dict[str, str]] = []
+    for row in table.rows:
+        item = {"language_id": row.language_id, "display_name": row.display_name}
+        for column in table.columns:
+            cell = row.cells[column.rating_id]
+            item[f"{column.rating_id}_rank"] = str(cell.rank) if cell is not None and cell.rank is not None else ""
+            item[f"{column.rating_id}_period"] = cell.period_label if cell is not None else ""
+            item[f"{column.rating_id}_is_derived"] = str(cell.is_derived).lower() if cell is not None else ""
+            item[f"{column.rating_id}_derivation_method"] = (cell.derivation_method or "") if cell is not None else ""
+        result.append(item)
+    return result
+
+
+def _snapshot_rich_table(table: SnapshotTable) -> tuple[Table, list[str]]:
+    rich_table = Table(title=f"Snapshot {table.target} (stored ranks, not combined)")
+    rich_table.add_column("language")
+    for column in table.columns:
+        period = column.reference.period_label if column.reference else "no data"
+        rich_table.add_column(f"{column.rating_id}\n{column.metric_id}\n{period}", justify="right", overflow="fold")
+    footnotes: dict[str, set[str]] = {}
+    for row in table.rows:
+        values = [row.display_name]
+        for column in table.columns:
+            cell = row.cells[column.rating_id]
+            if cell is None or cell.rank is None:
+                values.append("—")
+                continue
+            text = str(cell.rank)
+            if cell.is_derived:
+                text += "*"
+                footnotes.setdefault(column.rating_id, set()).add(cell.derivation_method or "provider-derived")
+            values.append(text)
+        rich_table.add_row(*values)
+    lines = [
+        f"* {rating_id}: rank derived by the provider ({', '.join(sorted(methods))})"
+        for rating_id, methods in footnotes.items()
+    ]
+    return rich_table, lines
+
+
+@app.command()
+def snapshot(
+    ctx: typer.Context,
+    when: str = typer.Argument(..., help="YYYY or 'latest'"),
+    ratings: Optional[str] = typer.Option(None, "--ratings", help="Comma-separated ratings (default: all with data)"),
+    metric_map: Optional[str] = typer.Option(None, "--metric-map", help="rating=metric,... overrides"),
+    languages: Optional[str] = typer.Option(None, "--languages"),
+    top: Optional[int] = typer.Option(None, "--top", min=1, help="Languages ranked <= N in any column"),
+    sort_by: Optional[str] = typer.Option(None, "--sort-by", help="Sort by this rating's rank"),
+    format_name: str = typer.Option("table", "--format", help="table, json or csv"),
+    output: Optional[Path] = typer.Option(None, "--output"),
+) -> None:
+    """Show each rating's stored rank side by side at one point in time (no interpolation)."""
+    state: AppState = ctx.obj
+    try:
+        target = parse_snapshot_target(when)
+    except AnalysisError as exc:
+        raise typer.BadParameter(str(exc), param_hint="WHEN") from exc
+    if format_name not in {"table", "json", "csv"}:
+        raise typer.BadParameter("expected 'table', 'json' or 'csv'.", param_hint="--format")
+    rating_ids = _split_csv(ratings)
+    metadata = {rating_id: state.providers.get(rating_id).metadata() for rating_id in rating_ids}
+    request = SnapshotRequest(
+        target=target,
+        rating_ids=rating_ids,
+        metric_overrides=parse_metric_map(metric_map),
+        language_ids=_language_ids(state, languages, None),
+        top=top,
+        sort_by=sort_by,
+    )
+    table = SnapshotService(state.database, metadata).snapshot(request)
+    if format_name == "json":
+        text = json.dumps(_snapshot_to_json(table), indent=2)
+    elif format_name == "csv":
+        csv_rows = _snapshot_to_csv_rows(table)
+        buffer = io.StringIO()
+        headers = ["language_id", "display_name"] + [
+            f"{column.rating_id}_{suffix}"
+            for column in table.columns
+            for suffix in ("rank", "period", "is_derived", "derivation_method")
+        ]
+        writer = csv.DictWriter(buffer, fieldnames=headers, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(csv_rows)
+        text = buffer.getvalue()
+    else:
+        rich_table, footnotes = _snapshot_rich_table(table)
+        target_console = console
+        handle = None
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            handle = output.open("w", encoding="utf-8")
+            target_console = Console(file=handle, width=200)
+        try:
+            target_console.print(rich_table)
+            for line in [*footnotes, *table.notes, _SNAPSHOT_RULE]:
+                target_console.print(line, markup=False)
+        finally:
+            if handle is not None:
+                handle.close()
+        if output is not None:
+            err_console.print(f"Wrote {output}")
+        return
+    if output is None:
+        typer.echo(text, nl=not text.endswith("\n"))
+        for note in [*table.notes, _SNAPSHOT_RULE]:
+            err_console.print(note, markup=False)
+        return
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text, encoding="utf-8")
+    versions = {
+        column.rating_id: sorted(
+            {cell.parser_version for row in table.rows if (cell := row.cells[column.rating_id]) is not None}
+        )
+        for column in table.columns
+    }
+    columns = _snapshot_to_json(table)["columns"]
+    write_metadata_sidecar(
+        output,
+        {"target": str(table.target), "columns": columns, "notes": [*table.notes, _SNAPSHOT_RULE]},
+        versions,
+    )
+    err_console.print(f"Wrote {output}")
+
+
+_COMPOSITE_BANNER = "DERIVED COMPOSITE - not a source rating"
+_COMPOSITE_GRID = "annual grid; latest observation in each year per source"
+
+
+def _composite_spec_dict(spec: CompositeSpec) -> dict[str, Any]:
+    return {
+        "rating_ids": list(spec.rating_ids),
+        "metric": spec.metric_selector,
+        "normalize": spec.method,
+        "method_id": spec.method_id,
+        "weights": spec.weights,
+        "missing": spec.missing.value,
+        "min_sources": spec.min_sources,
+        "derivation_method": spec.describe(),
+    }
+
+
+def _composite_gap_dict(gap: CompositeGap) -> dict[str, Any]:
+    return {
+        "language_id": gap.language_id,
+        "year": gap.year,
+        "missing_ratings": list(gap.missing_ratings),
+        "reason": gap.reason,
+    }
+
+
+def _composite_to_json(result: CompositeResult) -> dict[str, Any]:
+    """Serialise a composite; every point carries its label and full contributions."""
+    return {
+        "label": DERIVED_COMPOSITE_LABEL,
+        "spec": _composite_spec_dict(result.spec),
+        "grid": "year",
+        "grid_rule": _COMPOSITE_GRID,
+        "points": [
+            {
+                "label": point.label,
+                "is_derived": point.is_derived,
+                "derivation_method": point.derivation_method,
+                "year": point.year,
+                "composite_rank": point.composite_rank,
+                "language_id": point.language_id,
+                "display_name": point.display_name,
+                "score": point.score,
+                "sources_present": point.sources_present,
+                "sources_total": point.sources_total,
+                "contributions": [
+                    {
+                        "rating_id": item.rating_id,
+                        "metric_id": item.metric_id,
+                        "source_period_label": item.source_period_label,
+                        "source_period_start": item.source_period_start.isoformat(),
+                        "raw_rank": item.raw_rank,
+                        "raw_value": item.raw_value,
+                        "normalized_score": item.normalized_score,
+                        "normalization_label": item.normalization_label,
+                        "weight": item.weight,
+                        "effective_weight": item.effective_weight,
+                        "parser_version": item.parser_version,
+                        "source_document_id": item.source_document_id,
+                    }
+                    for item in point.contributions
+                ],
+            }
+            for point in result.points
+        ],
+        "gaps": [_composite_gap_dict(gap) for gap in result.gaps],
+        "dropped_languages": result.dropped_languages,
+        "warnings": result.warnings,
+    }
+
+
+def _composite_csv_text(result: CompositeResult) -> str:
+    """One row per point; per-rating columns are blank (never 0) when a rating was not used."""
+    rating_ids = list(result.spec.rating_ids)
+    headers = [
+        "label",
+        "year",
+        "composite_rank",
+        "language_id",
+        "score",
+        "sources_present",
+        "sources_total",
+        "derivation_method",
+    ] + [
+        f"{rating_id}_{suffix}"
+        for rating_id in rating_ids
+        for suffix in (
+            "metric_id",
+            "normalization_label",
+            "normalized",
+            "source_period",
+            "effective_weight",
+            "parser_version",
+            "source_document_id",
+        )
+    ]
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=headers, lineterminator="\n")
+    writer.writeheader()
+    for point in result.points:
+        row: dict[str, Any] = {
+            "label": point.label,
+            "year": point.year,
+            "composite_rank": point.composite_rank,
+            "language_id": point.language_id,
+            "score": f"{point.score:.6f}",
+            "sources_present": point.sources_present,
+            "sources_total": point.sources_total,
+            "derivation_method": point.derivation_method,
+        }
+        contributions = {item.rating_id: item for item in point.contributions}
+        for rating_id in rating_ids:
+            item = contributions.get(rating_id)
+            row[f"{rating_id}_metric_id"] = "" if item is None else item.metric_id
+            row[f"{rating_id}_normalization_label"] = "" if item is None else item.normalization_label
+            row[f"{rating_id}_normalized"] = "" if item is None else f"{item.normalized_score:.6f}"
+            row[f"{rating_id}_source_period"] = "" if item is None else item.source_period_label
+            row[f"{rating_id}_effective_weight"] = "" if item is None else f"{item.effective_weight:.6f}"
+            row[f"{rating_id}_parser_version"] = "" if item is None else item.parser_version
+            row[f"{rating_id}_source_document_id"] = "" if item is None else item.source_document_id or ""
+        writer.writerow(row)
+    return buffer.getvalue()
+
+
+def _print_composite_table(result: CompositeResult, target: Console, explain: bool) -> None:
+    target.print(f"[bold]{_COMPOSITE_BANNER}[/bold]")
+    target.print(f"{result.spec.describe()}; {_COMPOSITE_GRID}; missing={result.spec.missing.value}", markup=False)
+    table = Table(title="Composite index (derived)")
+    for column in ["year", "composite_rank", "language", "score", "sources (k/m)", "label"]:
+        table.add_column(column, overflow="fold")
+    for point in result.points:
+        table.add_row(
+            str(point.year),
+            str(point.composite_rank),
+            point.display_name,
+            f"{point.score:.4f}",
+            f"{point.sources_present}/{point.sources_total}",
+            Text(point.label),
+        )
+        if explain:
+            for item in point.contributions:
+                raw = item.raw_rank if result.spec.method_id == "rank_percentile" else item.raw_value
+                table.add_row(
+                    "",
+                    "",
+                    Text(f"  ↳ {item.rating_id}"),
+                    f"{item.normalized_score:.4f}",
+                    f"w={item.weight:g} ({item.effective_weight:.0%})",
+                    Text(f"{item.metric_id} @ {item.source_period_label}, raw {raw}; {item.normalization_label}"),
+                )
+    target.print(table)
+    for gap in result.gaps:
+        target.print(
+            f"gap: {gap.language_id} {gap.year}: missing {', '.join(gap.missing_ratings)} ({gap.reason})",
+            markup=False,
+        )
+    if result.dropped_languages:
+        target.print(f"dropped languages (drop-language): {', '.join(result.dropped_languages)}", markup=False)
+    for warning in result.warnings:
+        target.print(f"[yellow]warning: {escape(warning)}[/yellow]")
+
+
+@app.command()
+def composite(
+    ctx: typer.Context,
+    ratings: str = typer.Option(..., "--ratings", help="Comma-separated ratings to combine"),
+    metric: str = typer.Option(..., "--metric", help="'rank' or rating=metric,... covering every rating"),
+    normalize: str = typer.Option(..., "--normalize", help="Normalization method, e.g. rank-percentile"),
+    weights: str = typer.Option(..., "--weights", help="One weight per rating, in --ratings order"),
+    missing: str = typer.Option(..., "--missing", help="require-all | renormalize-weights | drop-language"),
+    min_sources: Optional[int] = typer.Option(None, "--min-sources", help="Required with renormalize-weights"),
+    languages: Optional[str] = typer.Option(None, "--languages"),
+    top: Optional[int] = typer.Option(None, "--top", min=1, help="Top N by composite rank in the latest year"),
+    since: Optional[str] = typer.Option(None, "--since"),
+    until: Optional[str] = typer.Option(None, "--until"),
+    years: Optional[int] = typer.Option(None, "--years"),
+    rank_population: Optional[str] = typer.Option(None, "--rank-population", help="rating=N,..."),
+    common_top: Optional[int] = typer.Option(None, "--common-top", min=1),
+    explain: bool = typer.Option(False, "--explain", help="Show each score's contributions"),
+    format_name: str = typer.Option("table", "--format", help="table, json or csv"),
+    output: Optional[Path] = typer.Option(None, "--output"),
+) -> None:
+    """Combine ratings into an explicit, derived composite score (never a hidden average)."""
+    state: AppState = ctx.obj
+    try:
+        spec = build_composite_spec(
+            ratings=ratings,
+            metric=metric,
+            method=normalize,
+            weights=weights,
+            missing=missing,
+            min_sources=min_sources,
+        )
+        options = NormalizationOptions(
+            population_overrides=parse_int_map(rank_population, option_name="--rank-population"),
+            common_top_n=common_top,
+        )
+    except AnalysisError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if format_name not in {"table", "json", "csv"}:
+        raise typer.BadParameter("expected 'table', 'json' or 'csv'.", param_hint="--format")
+    metadata = {rating_id: state.providers.get(rating_id).metadata() for rating_id in spec.rating_ids}
+    request = CompositeRequest(
+        spec=spec,
+        language_ids=_language_ids(state, languages, None),
+        top=top,
+        since=_parse_date(since),
+        until=_parse_date(until, is_end=True),
+        years=years,
+        options=options,
+    )
+    result = CompositeService(state.database, metadata).compute(request)
+    if format_name == "table":
+        if output is None:
+            _print_composite_table(result, console, explain)
+            return
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("w", encoding="utf-8") as handle:
+            _print_composite_table(result, Console(file=handle, width=200), explain)
+        err_console.print(f"Wrote {output}")
+        return
+    text = json.dumps(_composite_to_json(result), indent=2) if format_name == "json" else _composite_csv_text(result)
+    if output is None:
+        typer.echo(text, nl=not text.endswith("\n"))
+        err_console.print(f"{_COMPOSITE_BANNER}: {result.spec.describe()}", markup=False)
+        if format_name == "csv":
+            for gap in result.gaps:
+                err_console.print(
+                    f"gap: {gap.language_id} {gap.year}: missing {', '.join(gap.missing_ratings)} ({gap.reason})",
+                    markup=False,
+                )
+            if result.dropped_languages:
+                err_console.print(
+                    f"dropped languages (drop-language): {', '.join(result.dropped_languages)}", markup=False
+                )
+            for warning in result.warnings:
+                err_console.print(f"warning: {warning}", markup=False)
+        return
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text, encoding="utf-8")
+    versions = {
+        rating_id: sorted(
+            {
+                item.parser_version
+                for point in result.points
+                for item in point.contributions
+                if item.rating_id == rating_id
+            }
+        )
+        for rating_id in result.spec.rating_ids
+    }
+    write_metadata_sidecar(
+        output,
+        {
+            "label": DERIVED_COMPOSITE_LABEL,
+            "spec": _composite_spec_dict(spec),
+            "grid": _COMPOSITE_GRID,
+            "gaps": [_composite_gap_dict(gap) for gap in result.gaps],
+            "dropped_languages": result.dropped_languages,
+            "warnings": result.warnings,
+        },
+        versions,
+    )
+    err_console.print(f"Wrote {output}")
 
 
 @app.command()

@@ -1,7 +1,7 @@
 # Subtask 03.0/01 - Snapshot Selection Rules
 
 **Task:** [03.0 - Snapshot Comparison](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/README.md) ·
-**Role:** Python Expert · **Depends on:** 01.0/01 · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** 01.0/01 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -69,9 +69,9 @@ whenever the chosen date could surprise a reader.
 
 ## Success criteria
 
-- [ ] Selection never uses an observation outside the target year (YEAR mode) and never mixes
+- [x] Selection never uses an observation outside the target year (YEAR mode) and never mixes
       periods within one column.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 

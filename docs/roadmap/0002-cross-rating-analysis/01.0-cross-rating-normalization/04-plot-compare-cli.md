@@ -1,7 +1,7 @@
 # Subtask 01.0/04 - `plot compare` CLI & Derived Plot Rendering
 
 **Task:** [01.0 - Cross-Rating Normalization & Comparison](/docs/roadmap/0002-cross-rating-analysis/01.0-cross-rating-normalization/README.md) ·
-**Role:** Python Expert · **Depends on:** 03 · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** 03 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -92,10 +92,10 @@ Tests use the `multi_rating_database` fixture or the `--db` flag with fetched bu
 
 ## Success criteria
 
-- [ ] `langrank plot compare` exists; `langrank plot` legacy usage is unchanged.
-- [ ] Cross-rating raw plotting is refused in both the legacy path and `--normalize none`.
-- [ ] Rendered plot labels the series as derived and never draws across gaps.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] `langrank plot compare` exists; `langrank plot` legacy usage is unchanged.
+- [x] Cross-rating raw plotting is refused in both the legacy path and `--normalize none`.
+- [x] Rendered plot labels the series as derived and never draws across gaps.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 

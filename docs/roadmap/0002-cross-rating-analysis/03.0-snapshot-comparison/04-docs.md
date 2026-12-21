@@ -1,7 +1,7 @@
 # Subtask 03.0/04 - Snapshot Docs
 
 **Task:** [03.0 - Snapshot Comparison](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/README.md) ·
-**Role:** Docs Writer · **Depends on:** 03 · **Status:** ⬜ Not started
+**Role:** Docs Writer · **Depends on:** 03 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -42,7 +42,7 @@ comes from and why a cell can be blank.
 
 ## Success criteria
 
-- [ ] Section present; `python3 scripts/check_doc_links.py docs/` reports no new problems.
+- [x] Section present; `python3 scripts/check_doc_links.py docs/` reports no new problems.
 
 ## Constraints
 

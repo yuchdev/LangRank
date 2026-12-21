@@ -2,16 +2,16 @@
 
 **Milestone:** [0002 - Cross-Rating Analysis](/docs/roadmap/0002-cross-rating-analysis/plan.md) ·
 **Spec source:** [plan.md § Task 03.0](/docs/roadmap/0002-cross-rating-analysis/plan.md#task-030---snapshot-comparison) ·
-**Category:** cli · **Status:** ⬜ Not started
+**Category:** cli · **Status:** ✅ Complete
 
 ## Subtasks
 
 | #  | Subtask                                                                                                                         | Role          | Depends on | Status         |
 |----|---------------------------------------------------------------------------------------------------------------------------------|---------------|------------|----------------|
-| 01 | [Snapshot selection rules](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/01-selection-rules.md)             | Python Expert | 01.0/01    | ⬜ Not started |
-| 02 | [`SnapshotService`](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/02-snapshot-service.md)                    | Python Expert | 01         | ⬜ Not started |
-| 03 | [`langrank snapshot` CLI](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/03-snapshot-cli.md)                  | Python Expert | 02         | ⬜ Not started |
-| 04 | [Snapshot docs](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/04-docs.md)                                   | Docs Writer   | 03         | ⬜ Not started |
+| 01 | [Snapshot selection rules](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/01-selection-rules.md)             | Python Expert | 01.0/01    | ✅ Complete     |
+| 02 | [`SnapshotService`](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/02-snapshot-service.md)                    | Python Expert | 01         | ✅ Complete     |
+| 03 | [`langrank snapshot` CLI](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/03-snapshot-cli.md)                  | Python Expert | 02         | ✅ Complete     |
+| 04 | [Snapshot docs](/docs/roadmap/0002-cross-rating-analysis/03.0-snapshot-comparison/04-docs.md)                                   | Docs Writer   | 03         | ✅ Complete     |
 
 **Legend:** ✅ Complete · 🔶 In progress / partial · ⬜ Not started
 
@@ -55,11 +55,11 @@ no-shared-axis rule is respected without any derived value.
 
 ## Task exit criteria
 
-- [ ] Every subtask above is ✅.
-- [ ] A snapshot cell is always a real observation (true date available in every output format)
+- [x] Every subtask above is ✅.
+- [x] A snapshot cell is always a real observation (true date available in every output format)
       or explicitly blank - never computed.
-- [ ] `langrank snapshot 2020` and `langrank snapshot latest` run against fetched bundled data.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] `langrank snapshot 2020` and `langrank snapshot latest` run against fetched bundled data.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## References
 

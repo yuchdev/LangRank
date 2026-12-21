@@ -1,7 +1,7 @@
 # Subtask 02.0/01 - Composite Spec & Validation
 
 **Task:** [02.0 - Composite Index](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/README.md) ·
-**Role:** Python Expert · **Depends on:** 01.0/02 · **Status:** ⬜ Not started
+**Role:** Python Expert · **Depends on:** 01.0/02 · **Status:** ✅ Complete
 
 ## Goal
 
@@ -69,9 +69,9 @@ refuses to exist if any is missing, contradictory, or silently ignorable.
 
 ## Success criteria
 
-- [ ] No `CompositeSpec` can be constructed through `build_composite_spec` with a defaulted or
+- [x] No `CompositeSpec` can be constructed through `build_composite_spec` with a defaulted or
       ignored ingredient.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## Constraints
 

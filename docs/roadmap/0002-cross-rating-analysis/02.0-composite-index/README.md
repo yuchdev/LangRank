@@ -2,17 +2,17 @@
 
 **Milestone:** [0002 - Cross-Rating Analysis](/docs/roadmap/0002-cross-rating-analysis/plan.md) ·
 **Spec source:** [plan.md § Task 02.0](/docs/roadmap/0002-cross-rating-analysis/plan.md#task-020---composite-index) ·
-**Category:** analysis · **Status:** ⬜ Not started
+**Category:** analysis · **Status:** ✅ Complete
 
 ## Subtasks
 
 | #  | Subtask                                                                                                                   | Role          | Depends on       | Status         |
 |----|---------------------------------------------------------------------------------------------------------------------------|---------------|------------------|----------------|
-| 01 | [Composite spec & validation](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/01-composite-spec.md)          | Python Expert | 01.0/02          | ⬜ Not started |
-| 02 | [Composite math](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/02-composite-math.md)                      | Python Expert | 01               | ⬜ Not started |
-| 03 | [`CompositeService` & year alignment](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/03-composite-service.md) | Python Expert | 02, 01.0/03, 03.0/01 | ⬜ Not started |
-| 04 | [`langrank composite` CLI](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/04-composite-cli.md)              | Python Expert | 03               | ⬜ Not started |
-| 05 | [Composite docs](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/05-docs.md)                                | Docs Writer   | 04               | ⬜ Not started |
+| 01 | [Composite spec & validation](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/01-composite-spec.md)          | Python Expert | 01.0/02          | ✅ Complete     |
+| 02 | [Composite math](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/02-composite-math.md)                      | Python Expert | 01               | ✅ Complete     |
+| 03 | [`CompositeService` & year alignment](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/03-composite-service.md) | Python Expert | 02, 01.0/03, 03.0/01 | ✅ Complete     |
+| 04 | [`langrank composite` CLI](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/04-composite-cli.md)              | Python Expert | 03               | ✅ Complete     |
+| 05 | [Composite docs](/docs/roadmap/0002-cross-rating-analysis/02.0-composite-index/05-docs.md)                                | Docs Writer   | 04               | ✅ Complete     |
 
 **Legend:** ✅ Complete · 🔶 In progress / partial · ⬜ Not started
 
@@ -57,12 +57,12 @@ weights, missing-data policy - and every output row shows its contributions and 
 
 ## Task exit criteria
 
-- [ ] Every subtask above is ✅.
-- [ ] Omitting any of `--ratings`, `--metric`, `--normalize`, `--weights`, `--missing` is a CLI
+- [x] Every subtask above is ✅.
+- [x] Omitting any of `--ratings`, `--metric`, `--normalize`, `--weights`, `--missing` is a CLI
       usage error (exit 2), not a silent default.
-- [ ] Every output row (table, JSON, CSV) carries `derived composite` and its contributions.
-- [ ] Nothing composite-related is persisted to SQLite.
-- [ ] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
+- [x] Every output row (table, JSON, CSV) carries `derived composite` and its contributions.
+- [x] Nothing composite-related is persisted to SQLite.
+- [x] `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` green.
 
 ## References
 
