@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -14,6 +15,15 @@ from langrank.cli import app
 pytestmark = pytest.mark.integration
 
 runner = CliRunner()
+
+# Typer forces Rich terminal output when GITHUB_ACTIONS is set, which styles "--ratings" as two
+# separately coloured segments ("-" + "-ratings"); strip ANSI codes before substring assertions.
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _plain(text: str) -> str:
+    return _ANSI.sub("", text)
+
 
 REQUIRED = {
     "--ratings": "tiobe,pypl,redmonk,stackoverflow-survey",
@@ -42,7 +52,7 @@ def test_cli_composite_missing_required_option_exits_2(base: list[str], omitted:
     options = {key: value for key, value in REQUIRED.items() if key != omitted}
     result = runner.invoke(app, [*base, "composite", *[item for pair in options.items() for item in pair]])
     assert result.exit_code == 2
-    assert omitted in result.output
+    assert omitted in _plain(result.output)
 
 
 def test_cli_composite_plan_example_table(base: list[str]) -> None:
@@ -93,7 +103,7 @@ def test_cli_composite_csv_sidecar_has_spec(base: list[str], tmp_path: Path) -> 
 def test_cli_composite_renormalize_without_min_sources_exits_2(base: list[str]) -> None:
     result = runner.invoke(app, [*base, *_args(**{"--missing": "renormalize-weights"})])
     assert result.exit_code == 2
-    assert "--min-sources" in result.output
+    assert "--min-sources" in _plain(result.output)
 
 
 def test_cli_composite_invalid_weights_exits_2(base: list[str]) -> None:
